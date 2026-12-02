@@ -9,8 +9,9 @@ bus_routes.csv 만들기
     '서울시버스노선별정류소정보(날짜).xlsx'(또는 예전 CSV)를 받아서
         python -m src.bus convert 받은파일.xlsx --routes N13 N16 N61
     처럼 필요한 N버스 노선만 뽑는다. (좌표가 위경도(WGS84)인 파일이어야 함)
-    bus_schedule.csv 는 첫 실행 때 기본값(23:30 / 03:50 / 30분)으로 틀을 만들어 주니,
-    서울버스 앱·서울시 버스정보 사이트에서 노선별 첫차·막차·배차간격을 확인해 고쳐 넣는다.
+    첫차·막차·배차간격은 이 파일에 없다. 둘 중 하나로 bus_schedule.csv를 만든다.
+      - API: python -m src.bus schedule --key 인증키   (서울특별시_노선정보조회 서비스, data.go.kr 15000193)
+      - 손으로: bus_schedule_template.csv를 서울버스 앱 값으로 채워 bus_schedule.csv로 저장
 
 배차간격 기반이라 실제 버스 도착 시각과는 몇 분씩 차이가 날 수 있다.
 """
@@ -60,6 +61,8 @@ def build_timetable(routes: pd.DataFrame, schedule: pd.DataFrame,
             km = haversine_km(*a, *b) * ROAD_FACTOR_BUS
             run.append(run[-1] + km / BUS_SPEED_KMH * 60 + BUS_DWELL_MIN)
         t, last, k = _hhmm(sch.first), _hhmm(sch.last), 0
+        if last < t:  # 예: 첫차 23:30, 막차 04:20 → 막차는 다음 날
+            last += 1440
         while t <= last + 1e-6:
             trip = f"{sch.route}_{k}"
             for stop, dt in zip(r["stop_id"], run):
@@ -107,7 +110,11 @@ _COLS = {
 }
 
 
-def convert(src_csv: str, routes: list[str], out_dir: Path = TRANSIT_DIR) -> Path:
+ROUTE_ID_COLS = ["ROUTE_ID", "노선ID", "노선_ID", "busRouteId"]
+
+
+def convert(src_csv: str, routes: list[str] | None, out_dir: Path = TRANSIT_DIR, night_only: bool = False) -> Path:
+    """정류장 목록 → bus_routes.csv. routes를 비우고 night_only=True면 N으로 시작하는 노선 전부."""
     from src.preprocess import read_csv_any_encoding
 
     if str(src_csv).lower().endswith((".xlsx", ".xls")):  # 2025년 이후 파일은 엑셀로 배포됨
@@ -121,24 +128,79 @@ def convert(src_csv: str, routes: list[str], out_dir: Path = TRANSIT_DIR) -> Pat
         if not found:
             raise SystemExit(f"'{key}' 컬럼을 찾지 못했습니다. 파일 컬럼: {list(raw.columns)}")
         mapping[found] = key
-    df = raw.rename(columns=mapping)[list(_COLS)]
+    rid = next((c for c in ROUTE_ID_COLS if c in raw.columns), None)
+    if rid:
+        mapping[rid] = "route_id"
+    cols = list(_COLS) + (["route_id"] if rid else [])
+    df = raw.rename(columns=mapping)[cols]
     df["route"] = df["route"].astype(str).str.strip()
-    df = df[df["route"].isin(routes)]
+    if routes:
+        df = df[df["route"].isin(routes)]
+    elif night_only:
+        df = df[df["route"].str.match(r"^N\d")]
     if df.empty:
-        raise SystemExit(f"노선 {routes}를 찾지 못했습니다.")
+        raise SystemExit(f"노선 {routes or 'N버스'}를 찾지 못했습니다.")
     if not (df["lat"].between(33, 39).all() and df["lon"].between(124, 132).all()):
         raise SystemExit("좌표가 위경도(WGS84)가 아닌 것 같습니다. 위경도 좌표가 들어 있는 파일을 받아 주세요.")
 
     out_dir.mkdir(parents=True, exist_ok=True)
     rp = out_dir / "bus_routes.csv"
     df.sort_values(["route", "seq"]).to_csv(rp, index=False, encoding="utf-8-sig")
-    sp = out_dir / "bus_schedule.csv"
-    if not sp.exists():
-        pd.DataFrame([{"route": r, "first": "23:30", "last": "03:50", "headway_min": 30}
-                      for r in sorted(df["route"].unique())]).to_csv(sp, index=False, encoding="utf-8-sig")
-        print(f"{sp} 틀을 만들었습니다. 노선별 첫차·막차·배차간격을 실제 값으로 고쳐 주세요!")
+    # 첫차·막차·배차는 이 파일에 없다. 지어낸 값이 실제처럼 쓰이지 않도록 bus_schedule.csv는 만들지 않고,
+    # 빈 틀만 남긴다. 실제 값은 `python -m src.bus schedule`(API) 또는 서울버스 앱을 보고 채운다.
+    tp = out_dir / "bus_schedule_template.csv"
+    pd.DataFrame([{"route": r, "first": "", "last": "", "headway_min": ""}
+                  for r in sorted(df["route"].unique())]).to_csv(tp, index=False, encoding="utf-8-sig")
     print(f"저장 완료: {rp} (노선 {df['route'].nunique()}개, 정류장 {len(df)}개)")
+    print(f"빈 틀: {tp} — 채워서 bus_schedule.csv로 저장하거나 `python -m src.bus schedule`을 실행하세요.")
     return rp
+
+
+# ------------------------------------------------------------------ 첫차·막차·배차 (API)
+API_URL = "http://ws.bus.go.kr/api/rest/busRouteInfo/getRouteInfo"
+
+
+def _api_hhmm(ts: str) -> str:
+    """API의 '20261202233000' 또는 '2330' → '23:30'"""
+    ts = str(ts).strip()
+    hhmm = ts[8:12] if len(ts) >= 12 else ts[:4]
+    return f"{hhmm[:2]}:{hhmm[2:4]}"
+
+
+def parse_route_info(payload: dict) -> dict:
+    """노선정보조회(getRouteInfo) 응답 → {first, last, headway_min}"""
+    items = (payload.get("msgBody") or {}).get("itemList") or []
+    if not items:
+        head = payload.get("msgHeader") or {}
+        raise ValueError(f"응답에 노선 정보가 없습니다: {head.get('headerMsg', payload)}")
+    it = items[0] if isinstance(items, list) else items
+    return {"first": _api_hhmm(it["firstBusTm"]), "last": _api_hhmm(it["lastBusTm"]), "headway_min": int(it["term"])}
+
+
+def fetch_schedule(key: str, routes_csv: Path = TRANSIT_DIR / "bus_routes.csv",
+                   out: Path = TRANSIT_DIR / "bus_schedule.csv", opener=None) -> pd.DataFrame:
+    """서울특별시_노선정보조회 서비스(data.go.kr 15000193)로 노선마다 첫차·막차·배차간격을 받는다.
+
+    key: 공공데이터포털에서 받은 일반 인증키 (Decoding 키). 코드나 저장소에 적지 말 것.
+    """
+    import json
+    import urllib.parse
+    import urllib.request
+
+    opener = opener or (lambda url: urllib.request.urlopen(url, timeout=20).read())
+    r = pd.read_csv(routes_csv, dtype=str)
+    if "route_id" not in r:
+        raise SystemExit("bus_routes.csv에 route_id가 없습니다. 최신 OA-1095 파일로 convert를 다시 실행하세요.")
+    rows = []
+    for route, rid in r.drop_duplicates("route")[["route", "route_id"]].itertuples(index=False):
+        url = API_URL + "?" + urllib.parse.urlencode({"serviceKey": key, "busRouteId": rid, "resultType": "json"})
+        info = parse_route_info(json.loads(opener(url)))
+        rows.append({"route": route, **info})
+        print(f"  {route}: 첫차 {info['first']}, 막차 {info['last']}, 배차 {info['headway_min']}분")
+    df = pd.DataFrame(rows)
+    df.to_csv(out, index=False, encoding="utf-8-sig")
+    print(f"저장 완료: {out} ({len(df)}개 노선)")
+    return df
 
 
 def main():
@@ -146,9 +208,21 @@ def main():
     sub = ap.add_subparsers(dest="cmd", required=True)
     c = sub.add_parser("convert", help="서울시버스노선별정류소정보 xlsx/csv -> bus_routes.csv")
     c.add_argument("csv")
-    c.add_argument("--routes", nargs="+", required=True, help="예: N13 N16 N61")
+    c.add_argument("--routes", nargs="+", help="예: N13 N16 N61 (비우면 --night)")
+    c.add_argument("--night", action="store_true", help="N으로 시작하는 심야버스 노선 전부")
+    s = sub.add_parser("schedule", help="API로 첫차·막차·배차간격 받기 → bus_schedule.csv")
+    s.add_argument("--key", help="공공데이터포털 인증키(Decoding). 비우면 환경변수 DATA_GO_KR_SERVICE_KEY")
     args = ap.parse_args()
-    convert(args.csv, args.routes)
+    if args.cmd == "convert":
+        if not args.routes and not args.night:
+            ap.error("--routes 또는 --night 중 하나를 주세요")
+        convert(args.csv, args.routes, night_only=args.night)
+    else:
+        import os
+        key = args.key or os.environ.get("DATA_GO_KR_SERVICE_KEY")
+        if not key:
+            ap.error("인증키가 없습니다. --key 또는 환경변수 DATA_GO_KR_SERVICE_KEY")
+        fetch_schedule(key)
 
 
 if __name__ == "__main__":

@@ -120,13 +120,25 @@ python -m src.timetable 열차운행시각표.csv 역사좌표.csv
 
 9호선과 코레일 구간(1호선 일부 등)은 좌표 파일에 없어서 빠집니다.
 
-심야버스 노선 변환:
+**심야버스:** N버스 18개 노선의 정류장·좌표(서울시버스노선별정류소정보 2026-11-02, 열린데이터광장 OA-1095)는
+`data/transit/bus_routes.csv`에 들어 있습니다. 첫차·막차·배차간격은 파일로 공개되지 않아서 아직 비어 있고,
+그동안 앱은 지하철만 계산합니다. 둘 중 하나로 `data/transit/bus_schedule.csv`를 만들면 바로 반영됩니다.
+
+1. API (권장): 공공데이터포털에서 **서울특별시_노선정보조회 서비스**(data.go.kr 15000193) 활용신청 → 일반 인증키(Decoding)를 받아 내 컴퓨터에서
+   ```bash
+   DATA_GO_KR_SERVICE_KEY=발급받은키 python -m src.bus schedule
+   ```
+   키는 저장소·단톡방에 올리지 마세요.
+2. 손으로: `data/transit/bus_schedule_template.csv`를 서울버스 앱에서 본 값으로 채워 `bus_schedule.csv`로 저장
+   (`first`, `last`는 기점 기준 `HH:MM`, `headway_min`은 분).
+
+정류장 목록이 바뀌면:
 
 ```bash
-python -m src.bus convert 서울시버스노선별정류소정보.xlsx --routes N13 N16 N61
+python -m src.bus convert 서울시버스노선별정류소정보.xlsx --night
 ```
 
-심야버스 파일이 없으면 지하철만 계산합니다(지하철도 샘플일 때만 가상의 'N샘플' 노선을 씁니다).
+숭실대입구역 바로 앞(24m)에 서는 N버스는 **N64**입니다.
 
 ## 팀에서 꼭 고쳐야 할 것
 

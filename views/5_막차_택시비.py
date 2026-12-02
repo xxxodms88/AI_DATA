@@ -146,7 +146,7 @@ with answer:
     if use_bus and state["bus"] == "샘플":
         notes.append("심야버스 'N샘플'은 실제로 없는 시험용 노선이에요.")
     elif use_bus and state["bus"] == "없음":
-        notes.append("심야버스 데이터가 없어서 지하철만 계산했어요.")
+        notes.append("심야버스 시간표(첫차·막차·배차간격)가 아직 없어서 지하철만 계산했어요.")
     if notes:
         st.markdown(f'<p class="night-note">{html.escape(" ".join(notes))}</p>', unsafe_allow_html=True)
 
