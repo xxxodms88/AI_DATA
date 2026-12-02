@@ -466,3 +466,24 @@ def test_kric_packed_rows_and_midnight(tmp_path):
 def test_line_name_keeps_named_lines():
     assert line_name("7") == "7호선" and line_name("2호선") == "2호선"
     assert line_name("신분당선") == "신분당선" and line_name("GTX-A") == "GTX-A"
+
+
+def test_fetch_schedule_accepts_encoding_key_and_explains_401(tmp_path):
+    import urllib.error
+    import urllib.parse
+    routes = tmp_path / "bus_routes.csv"
+    pd.DataFrame({"route": ["N64"], "route_id": ["1"], "seq": [1], "stop_id": ["1"], "stop_name": ["가"],
+                  "lat": [37.5], "lon": [126.9]}).to_csv(routes, index=False)
+    seen = []
+    payload = {"msgHeader": {"headerCd": "0"}, "msgBody": {"itemList": [
+        {"busRouteNm": "N64", "firstBusTm": "20261202233000", "lastBusTm": "20261203034000", "term": "35"}]}}
+    fetch_schedule("ab%2Bc%3D%3D", routes, tmp_path / "out.csv",
+                   opener=lambda url: seen.append(url) or _json.dumps(payload).encode())
+    q = urllib.parse.parse_qs(urllib.parse.urlparse(seen[0]).query)
+    assert q["serviceKey"] == ["ab+c=="]                     # Encoding 키를 넣어도 한 번만 인코딩된다
+
+    def deny(url):
+        raise urllib.error.HTTPError(url, 401, "Unauthorized", {}, None)
+    import pytest
+    with pytest.raises(SystemExit, match="15000193"):
+        fetch_schedule("abc", routes, tmp_path / "out2.csv", opener=deny)

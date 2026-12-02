@@ -187,6 +187,12 @@ def fetch_schedule(key: str, routes_csv: Path = TRANSIT_DIR / "bus_routes.csv",
     import urllib.parse
     import urllib.request
 
+    import urllib.error
+
+    # Encoding 키(%2B, %3D 같은 글자가 든 키)를 넣었으면 Decoding 키로 바꾼다. 아래에서 한 번 더 인코딩하기 때문.
+    if "%" in key:
+        key = urllib.parse.unquote(key)
+    key = key.strip()
     opener = opener or (lambda url: urllib.request.urlopen(url, timeout=20).read())
     r = pd.read_csv(routes_csv, dtype=str)
     if "route_id" not in r:
@@ -194,7 +200,17 @@ def fetch_schedule(key: str, routes_csv: Path = TRANSIT_DIR / "bus_routes.csv",
     rows = []
     for route, rid in r.drop_duplicates("route")[["route", "route_id"]].itertuples(index=False):
         url = API_URL + "?" + urllib.parse.urlencode({"serviceKey": key, "busRouteId": rid, "resultType": "json"})
-        info = parse_route_info(json.loads(opener(url)))
+        try:
+            body = opener(url)
+        except urllib.error.HTTPError as e:
+            if e.code in (401, 403):
+                raise SystemExit(
+                    f"인증키가 거부되었습니다 (HTTP {e.code}). 확인할 것:\n"
+                    "  1) 공공데이터포털에서 '서울특별시_노선정보조회 서비스'(15000193)를 활용신청했는지 (다른 API 키는 안 됨)\n"
+                    "  2) 승인 직후·재발급 직후에는 키가 퍼지기까지 1~2시간 걸릴 수 있음 → 잠시 뒤 다시 실행\n"
+                    "  3) .streamlit/secrets.toml에 따옴표 안 공백 없이 키만 들어 있는지") from None
+            raise
+        info = parse_route_info(json.loads(body))
         rows.append({"route": route, **info})
         print(f"  {route}: 첫차 {info['first']}, 막차 {info['last']}, 배차 {info['headway_min']}분")
     df = pd.DataFrame(rows)
