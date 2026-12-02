@@ -433,3 +433,36 @@ def test_bus_secret_key_from_toml(tmp_path):
     assert secret_key(p) == "abc+/="
     p.write_text('DATA_GO_KR_SERVICE_KEY = ""\n', encoding="utf-8")
     assert secret_key(p) is None
+
+
+# ---------------- 신분당선 (국가철도공단 운행정보) ----------------
+from src.kric import convert as kric_convert, merge_into  # noqa: E402
+from src.timetable import line_name  # noqa: E402
+
+
+def test_kric_packed_rows_and_midnight(tmp_path):
+    raw = pd.DataFrame({
+        "열차번호": ["B1", "B2", "B3"], "노선명": ["신분당선", "신분당선", "다른선"],
+        "요일구분": ["평일", "공휴일", "평일"],
+        "운행구간정거장": ["D19-광교+D12-정자+D07-강남", "D07-강남+D08-양재", "X1-가+X2-나"],
+        "정거장도착시각": ["D19-23:50+D12-00:05+D07-00:20", "D07-10:00+D08-10:02", "X1-10:00+X2-10:05"],
+        "정가장출발시각": ["D19-23:51+D12-00:06+D07-", "D07-10:00+D08-", "X1-10:00+X2-"],
+    })
+    tt = kric_convert(raw, "신분당선")
+    b1 = tt[tt["trip_id"].str.contains("B1")]
+    assert list(b1["t"]) == [23 * 60 + 51, 1440 + 6, 1440 + 20]   # 자정 넘으면 1440+, 종착역은 도착시각
+    assert b1["trip_id"].iloc[0] == "신분당선-DAY-B1-UP" and set(tt["day"]) == {"DAY", "END"}
+    coords = pd.DataFrame({"line": "신분당선", "station": ["광교", "정자", "강남", "양재"],
+                           "lat": [37.30, 37.36, 37.49, 37.48], "lon": [127.04, 127.10, 127.02, 127.03]})
+    pd.DataFrame({"trip_id": ["x"], "line": ["2호선"], "station": ["강남"], "time": ["10:00:00"]}).to_csv(
+        tmp_path / "timetable_DAY.csv.gz", index=False, compression="gzip")
+    merge_into(tt, coords, "신분당선", tmp_path)
+    merge_into(tt, coords, "신분당선", tmp_path)                     # 두 번 돌려도 중복 없음
+    day = pd.read_csv(tmp_path / "timetable_DAY.csv.gz")
+    assert (day["line"] == "2호선").sum() == 1 and (day["line"] == "신분당선").sum() == 3
+    assert day[day["line"] == "신분당선"]["time"].iloc[-1] == "24:20:00"
+
+
+def test_line_name_keeps_named_lines():
+    assert line_name("7") == "7호선" and line_name("2호선") == "2호선"
+    assert line_name("신분당선") == "신분당선" and line_name("GTX-A") == "GTX-A"

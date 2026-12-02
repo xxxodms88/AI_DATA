@@ -14,6 +14,7 @@ from src.ui import BUSY, EASY, LINE_COLORS, MID, NAVY, PACKED
 
 LEVEL_COLOR = {"여유": EASY, "보통": MID, "붐빔": BUSY, "매우 붐빔": PACKED}
 NO_DATA = "#C9CDD3"
+SEPARATE_FARE = {"신분당선"}  # 기본 운임 말고 별도 운임을 더 받는 노선
 TEMPLATE = Path(__file__).with_name("route_cards.html")
 
 
@@ -77,6 +78,8 @@ def payload(results: list[dict]) -> dict:
             lv = congestion_level(_ride_peak(s))
             bars.append(LEVEL_COLOR[lv[1]] if lv else NO_DATA)
         xfer = "갈아타지 않아요" if r["transfers"] == 0 else f"{r['transfers']}번 갈아타요"
+        # 신분당선은 별도 운임이 붙는데 구간별 금액을 아직 넣지 않았다 → 금액을 지어내지 않고 그렇다고 쓴다
+        extra = " + 신분당선 별도 운임" if any(s["line"] in SEPARATE_FARE for s in rides) else ""
         board, arrive = fmt_time(r["board"]), fmt_time(r["arrive"])
         if calm is None or pk is None:
             tip = ""
@@ -90,7 +93,7 @@ def payload(results: list[dict]) -> dict:
                    f"가장 붐빌 때 {pk:.0f}% → <b>{peak_pct(c):.0f}%</b>로 덜 붐벼요.")
         trains.append({
             "board": board, "arrive": arrive, "bars": bars, "tip": tip, "legs": _legs(r),
-            "meta": f"{round(r['minutes'])}분 · {xfer} · {r['fare']:,}원 (교통카드)",
+            "meta": f"{round(r['minutes'])}분 · {xfer} · {r['fare']:,}원{extra} (교통카드)",
             "aria": f"{board} 출발, {arrive} 도착" + (f", 가장 붐빌 때 {pk:.0f}%" if pk is not None else ""),
         })
     return {"trains": trains, "calm": calm}

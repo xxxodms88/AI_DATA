@@ -65,7 +65,10 @@ def _transfer_meters() -> dict:
     if not p.exists():
         return {}
     x = pd.read_csv(p)
-    return {(r.line, r.station, r.to_line): int(r.meters) for r in x.itertuples() if pd.notna(r.meters)}
+    out = {(r.line, r.station, r.to_line): int(r.meters) for r in x.itertuples() if pd.notna(r.meters)}
+    for (a, n, b), m in list(out.items()):  # 반대 방향은 같은 거리로
+        out.setdefault((b, n, a), m)
+    return out
 
 
 _METERS: dict | None = None

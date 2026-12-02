@@ -17,6 +17,8 @@
 | 5 | ✅ 반영됨 | 서울교통공사_서울 도시철도 열차운행시각표 (2026-09-01 기준) | 공공데이터포털 data.go.kr/data/15098251 | 역에서 역까지·막차 택시비: 하루 전체 열차 (평일·토·일) | `python -m src.timetable 시각표.csv 좌표.csv` → `data/transit/timetable_*.csv.gz` |
 | 8 | ✅ 반영됨 | 서울교통공사_지하철혼잡도정보 (30분 단위, 역·방향별 열차 혼잡도 %) | 공공데이터포털 data.go.kr/data/15071311 | 역에서 역까지: 탈 때·갈아탈 때 열차 혼잡도 | `--congestion 혼잡도.csv` → `data/transit/congestion.csv` |
 | 9 | ✅ 반영됨 | 서울교통공사_환승역거리 소요시간 정보 | 공공데이터포털 data.go.kr/data/15044419 | 환승역별 걷는 거리·시간 | `--transfers 환승.csv` → `data/transit/transfer_times.csv` |
+| 10 | ✅ 반영됨 | 열차이용정보표준데이터 운행정보(전체 기관) → `전체_도시철도운행정보_20260630.xlsx` | 철도데이터포털 data.kric.go.kr (파일데이터, 로그인 없이 다운로드) | 신분당선 시각표 (평일·토·휴일) | `python -m src.kric 파일.xlsx --line 신분당선 --coords 역위치.csv` |
+| 11 | ✅ 반영됨 | 국가철도공단_신분당선_역위치 | 공공데이터포털 data.go.kr/data/15041337 | 신분당선 16개 역 좌표 | 위 명령의 `--coords` |
 | 6 | ✅ 반영됨 | 서울시 버스 노선 정보 조회 → `서울시버스노선별정류소정보(20261102).xlsx` | 서울 열린데이터광장 OA-1095 | 심야버스 18개 노선 정류장·좌표 | `python -m src.bus convert 파일.xlsx --night` → `data/transit/bus_routes.csv` |
 | 7 | ✅ 반영됨 | 숭실대 학사일정 (2025·2026 개강·종강일) | ssu.ac.kr 학사일정 | 학기/방학 구분 | `src/config.py`의 `SEMESTERS` |
 
