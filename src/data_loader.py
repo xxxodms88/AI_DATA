@@ -1,13 +1,14 @@
-"""정제된 데이터를 불러오고 분석용 파생 변수(요일·주말·학기/방학·코로나 전후)를 붙인다."""
+"""정제된 데이터를 불러오고 분석용 파생 변수(요일·주말·학기/방학)를 붙인다."""
 from __future__ import annotations
 
 from pathlib import Path
 
 import pandas as pd
 
-from src.config import COVID_AFTER_YEARS, COVID_BEFORE_YEARS, SEMESTERS, WEEKDAY_KO
+from src.config import SEMESTERS, WEEKDAY_KO
 
 PROCESSED_PATH = Path(__file__).resolve().parent.parent / "data" / "processed" / "subway_clean.csv"
+MONTHLY_PATH = PROCESSED_PATH.parent / "subway_monthly.csv"
 
 
 def add_features(df: pd.DataFrame) -> pd.DataFrame:
@@ -24,9 +25,6 @@ def add_features(df: pd.DataFrame) -> pd.DataFrame:
             sem |= df["date"].between(pd.Timestamp(start), pd.Timestamp(end))
     df["period"] = sem.map({True: "학기", False: "방학"})
 
-    df["covid"] = "기타"
-    df.loc[df["year"].isin(COVID_BEFORE_YEARS), "covid"] = "코로나 전"
-    df.loc[df["year"].isin(COVID_AFTER_YEARS), "covid"] = "코로나 후"
     df["total"] = df["ride"] + df["alight"]
     return df
 
@@ -38,3 +36,20 @@ def load_data() -> tuple[pd.DataFrame, bool]:
     from src.sample_data import make_sample
 
     return add_features(make_sample()), True
+
+
+def load_monthly() -> pd.DataFrame | None:
+    """월별 시간대별 데이터 (src/monthly.py가 만든 파일). 없으면 None.
+
+    컬럼: month(첫날 날짜), year, month_num, line, station, hour, ride, alight, days,
+          ride_day·alight_day·total_day (하루 평균)
+    """
+    if not MONTHLY_PATH.exists():
+        return None
+    m = pd.read_csv(MONTHLY_PATH, parse_dates=["month"])
+    m["year"] = m["month"].dt.year
+    m["month_num"] = m["month"].dt.month
+    for c in ("ride", "alight"):
+        m[f"{c}_day"] = m[c] / m["days"]
+    m["total_day"] = m["ride_day"] + m["alight_day"]
+    return m

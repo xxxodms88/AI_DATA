@@ -13,7 +13,7 @@ import plotly.io as pio
 import streamlit as st
 
 from src.config import TARGET_STATION, hour_label
-from src.data_loader import load_data
+from src.data_loader import load_data, load_monthly
 
 # ---------------------------------------------------------------- 디자인 토큰 (DESIGN.md 3장)
 FONT = "Paperlogy, sans-serif"
@@ -137,6 +137,8 @@ html, body, [data-testid="stApp"] {{ font-variant-numeric: tabular-nums; touch-a
                 margin: 12px 0 0; }}
 .strip-legend i {{ display: inline-block; width: 12px; height: 12px; border-radius: 2px;
                    vertical-align: -1px; margin-right: 4px; }}
+[data-testid="stMarkdownContainer"] p.fact {{ font-size: 15px; color: {SECONDARY}; margin: 0 0 16px; max-width: 34em; }}
+[data-testid="stMarkdownContainer"] p.fact b {{ color: {NAVY}; font-weight: 600; }}
 [data-testid="stMarkdownContainer"] p.note {{ font-size: 13px; color: {MUTED}; margin-top: 24px; }}
 @media (prefers-reduced-motion: no-preference) {{
   [data-testid="stExpander"] summary {{ transition: background-color 160ms {EASE}; }}
@@ -218,10 +220,23 @@ def congestion_strip(profile, target_hour: int | None = None, best_hour: int | N
 """, unsafe_allow_html=True)
 
 
-def sample_note(is_sample: bool):
+@st.cache_data(show_spinner=False)
+def get_monthly():
+    return load_monthly()
+
+
+def data_note():
+    """화면 맨 아래 한 줄: 시험용 데이터 안내, 또는 실제 데이터 출처 (DESIGN.md 5장)"""
+    df, is_sample = get_data()
     if is_sample:
-        st.markdown('<p class="note">지금은 앱 시험용 가짜 데이터예요. 실제 승하차 CSV를 넣으면 실제 분석으로 바뀝니다.</p>',
-                    unsafe_allow_html=True)
+        text = "지금은 앱 시험용 가짜 데이터예요. 실제 승하차 CSV를 넣으면 실제 분석으로 바뀝니다."
+    else:
+        m = get_monthly()
+        parts = [f"서울교통공사 역별 일별 시간대별 승하차인원({df['date'].min():%Y.%m}~{df['date'].max():%Y.%m})"]
+        if m is not None:
+            parts.append(f"서울시 지하철 호선별 역별 시간대별 승하차 인원({m['month'].min():%Y.%m}~{m['month'].max():%Y.%m})")
+        text = "데이터: " + ", ".join(parts) + " (공공데이터)"
+    st.markdown(f'<p class="note">{html.escape(text)}</p>', unsafe_allow_html=True)
 
 
 def sidebar(show_year=True):

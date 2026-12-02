@@ -2,10 +2,10 @@
 import pandas as pd
 import streamlit as st
 
-from src.analysis import hourly_profile
+from src.analysis import hourly_profile, latest_month_fact
 from src.config import SEMESTERS, TARGET_STATION, WEEKDAY_KO, hour_label
 from src.recommend import recommend
-from src.ui import base_css, choice, congestion_strip, get_data, level_of, now_kst, sample_note, station_sign
+from src.ui import base_css, choice, congestion_strip, data_note, get_data, get_monthly, level_of, now_kst, station_sign
 
 base_css()
 df, is_sample = get_data()
@@ -56,6 +56,17 @@ with answer:
         st.markdown(f'<p class="advice">{advice}</p>', unsafe_allow_html=True)
         congestion_strip(prof, target_hour=target, best_hour=rec["best_hour"])
 
+        # 가장 최근 달의 사실 한 줄 (월별 데이터, 매월 5일 갱신)
+        monthly = get_monthly()
+        fact = latest_month_fact(monthly, station) if monthly is not None else None
+        if fact:
+            mon = fact["month"]
+            line = f"{mon.year}년 {mon.month}월에는 하루 평균 <b>{fact['per_day']:,.0f}명</b>이 타고 내렸어요."
+            if fact["change_pct"] is not None:
+                more = "많아요" if fact["change_pct"] >= 0 else "적어요"
+                line += f" 작년 {mon.month}월보다 {abs(fact['change_pct']):.0f}% {more}."
+            st.markdown(f'<p class="fact">{line}</p>', unsafe_allow_html=True)
+
         with st.expander("숫자로 보기"):
             t = rec["table"].rename(columns={"label": "시간대", "mean": "평균 승하차(명)"})
             t["평균 승하차(명)"] = t["평균 승하차(명)"].round().astype(int)
@@ -63,4 +74,4 @@ with answer:
             st.dataframe(pd.DataFrame(t[["시간대", "평균 승하차(명)", "가장 붐비는 시간 대비"]]),
                          hide_index=True, width="stretch")
         st.caption("승하차 인원으로 본 역 혼잡도예요. 열차 칸 안의 혼잡도와는 다를 수 있어요.")
-    sample_note(is_sample)
+    data_note()

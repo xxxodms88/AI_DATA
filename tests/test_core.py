@@ -8,7 +8,7 @@ from src.preprocess import clean, parse_hour, standardize
 from src.recommend import recommend
 from src.sample_data import make_sample
 
-DF = add_features(make_sample(years=(2019, 2021)))
+DF = add_features(make_sample(years=(2025,)))
 
 
 def test_parse_hour():
@@ -200,3 +200,53 @@ def test_convert_bus_xlsx(tmp_path):
                   "X좌표": [126.9, 126.91], "Y좌표": [37.5, 37.51]}).to_excel(src, index=False)
     out = convert(str(src), ["N61"], tmp_path)
     assert list(pd.read_csv(out)["stop_name"]) == ["가", "나"]
+
+
+
+# ---------------- 2025~2026 월별 데이터 ----------------
+from src.analysis import compare_years, latest_month_fact  # noqa: E402
+from src.data_loader import MONTHLY_PATH  # noqa: E402
+from src.monthly import build_monthly  # noqa: E402
+
+
+def _monthly_csv(tmp_path):
+    rows = []
+    for ym, v in [("202509", 100), ("202510", 200), ("202609", 110), ("202610", 260)]:
+        rows.append({"사용월": ym, "호선명": "7호선", "지하철역": "숭실대입구(살피재)",
+                     "08시-09시 승차인원": v * 30, "08시-09시 하차인원": v * 30, "작업일자": "20261103"})
+    rows.append(dict(rows[-1]))  # 원본에 있는 중복 행 흉내 (2026-10이 두 번)
+    p = tmp_path / "monthly.csv"
+    pd.DataFrame(rows).to_csv(p, index=False, encoding="cp949")
+    return p
+
+
+def test_build_monthly_drops_duplicate_rows(tmp_path):
+    m = build_monthly(_monthly_csv(tmp_path), since="202501")
+    oct26 = m[(m["month"] == "2026-10-01") & (m["hour"] == 8)]
+    assert len(oct26) == 1 and oct26.iloc[0]["ride"] == 260 * 30   # 두 배로 더해지지 않음
+    assert set(m["station"]) == {"숭실대입구"} and (m["days"] > 27).all()
+
+
+def test_monthly_year_compare_and_latest_fact(tmp_path):
+    m = build_monthly(_monthly_csv(tmp_path), since="202501")
+    m["year"], m["month_num"] = m["month"].dt.year, m["month"].dt.month
+    for c in ("ride", "alight"):
+        m[f"{c}_day"] = m[c] / m["days"]
+    m["total_day"] = m["ride_day"] + m["alight_day"]
+    res = compare_years(m, "숭실대입구", 2025, 2026)
+    row = res[res["hour"] == 8].iloc[0]
+    assert row["2026"] > row["2025"]
+    fact = latest_month_fact(m, "숭실대입구")
+    assert fact["month"] == pd.Timestamp("2026-10-01") and round(fact["change_pct"]) == 30
+
+
+def test_real_processed_data_if_present():
+    """저장소에 실제 데이터가 있으면 기본 상태를 확인 (없으면 건너뜀)."""
+    from src.data_loader import PROCESSED_PATH, load_data, load_monthly
+    if not (PROCESSED_PATH.exists() and MONTHLY_PATH.exists()):
+        return
+    df, is_sample = load_data()
+    m = load_monthly()
+    assert not is_sample and "숭실대입구" in set(df["station"])
+    # 같은 달·역 중복이 없어야 함
+    assert not m.duplicated(["month", "line", "station", "hour"]).any()

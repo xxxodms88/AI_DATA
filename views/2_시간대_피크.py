@@ -2,7 +2,7 @@ import plotly.graph_objects as go
 import streamlit as st
 
 from src.analysis import METRICS, detect_peaks, hourly_profile
-from src.ui import GREY_SERIES, NAVY, PACKED, choice, sidebar
+from src.ui import GREY_SERIES, NAVY, PACKED, choice, data_note, sidebar
 
 df, station, year = sidebar()
 
@@ -32,3 +32,4 @@ st.subheader("피크 시간대 정리표")
 out = peaks.rename(columns={"label": "시간대", "mean": "평균 승하차 합계"})
 out["평균 승하차 합계"] = out["평균 승하차 합계"].round().astype(int)
 st.dataframe(out[["시간대", "구분", "평균 승하차 합계"]], hide_index=True, width="stretch")
+data_note()

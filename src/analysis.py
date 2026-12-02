@@ -11,7 +11,7 @@ METRICS = {"total": "승하차 합계", "ride": "승차", "alight": "하차"}
 
 def daily_hourly(df: pd.DataFrame, station: str) -> pd.DataFrame:
     """역 하나의 날짜 x 시간대 데이터 (환승역은 호선 합산)."""
-    keys = ["date", "hour", "year", "weekday", "weekday_num", "day_type", "period", "covid"]
+    keys = ["date", "hour", "year", "weekday", "weekday_num", "day_type", "period"]
     d = df[df["station"] == station]
     return d.groupby(keys, as_index=False)[["ride", "alight", "total"]].sum()
 
@@ -74,3 +74,45 @@ def compare_groups(df: pd.DataFrame, station: str, by: str, group_a: str, group_
             "p값": p, "유의(p<0.05)": bool(p < 0.05) if p == p else False,
         })
     return pd.DataFrame(rows)
+
+
+# ---------------------------------------------------------------- 월별 데이터 (올해 vs 작년)
+def common_months(m: pd.DataFrame, year_a: int, year_b: int) -> list[int]:
+    """두 해 모두 데이터가 있는 달 (예: 2026년이 10월까지면 1~10월)."""
+    a = set(m.loc[m["year"] == year_a, "month_num"])
+    b = set(m.loc[m["year"] == year_b, "month_num"])
+    return sorted(a & b)
+
+
+def compare_years(m: pd.DataFrame, station: str, year_a: int, year_b: int, metric="total") -> pd.DataFrame:
+    """같은 달끼리 두 해의 시간대별 '하루 평균'을 비교하고, 달별 값으로 Welch t-검정."""
+    col = f"{metric}_day"
+    months = common_months(m, year_a, year_b)
+    d = m[(m["station"] == station) & m["month_num"].isin(months)]
+    d = d.groupby(["year", "month_num", "hour"], as_index=False)[col].sum()  # 환승역 호선 합산
+    rows = []
+    for h in HOURS:
+        a = d[(d["hour"] == h) & (d["year"] == year_a)][col]
+        b = d[(d["hour"] == h) & (d["year"] == year_b)][col]
+        p = stats.ttest_ind(a, b, equal_var=False).pvalue if len(a) > 1 and len(b) > 1 else float("nan")
+        rows.append({
+            "hour": h, "label": hour_label(h), str(year_a): a.mean(), str(year_b): b.mean(),
+            "차이(%)": (b.mean() - a.mean()) / a.mean() * 100 if a.mean() else float("nan"),
+            "p값": p, "유의(p<0.05)": bool(p < 0.05) if p == p else False,
+        })
+    return pd.DataFrame(rows)
+
+
+def latest_month_fact(m: pd.DataFrame, station: str) -> dict | None:
+    """가장 최근 달의 하루 평균 승하차와 작년 같은 달 대비 변화."""
+    d = m[m["station"] == station]
+    if d.empty:
+        return None
+    by = d.groupby("month")["total_day"].sum()
+    last = by.index.max()
+    prev = last - pd.DateOffset(years=1)
+    out = {"month": last, "per_day": float(by[last]), "prev_per_day": None, "change_pct": None}
+    if prev in by.index and by[prev]:
+        out["prev_per_day"] = float(by[prev])
+        out["change_pct"] = (by[last] - by[prev]) / by[prev] * 100
+    return out

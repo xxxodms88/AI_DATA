@@ -37,13 +37,12 @@ def _is_semester(dates: pd.DatetimeIndex) -> np.ndarray:
     return out
 
 
-def make_sample(years=(2019, 2021), seed=42) -> pd.DataFrame:
+def make_sample(years=(2025,), seed=42) -> pd.DataFrame:
     rng = np.random.default_rng(seed)
     dates = pd.date_range(f"{min(years)}-01-01", f"{max(years)}-12-31", freq="D")
     dates = dates[dates.year.isin(years)]
     weekend = dates.dayofweek.values >= 5
     semester = _is_semester(dates)
-    covid = np.isin(dates.year, [2020, 2021])
 
     frames = []
     for i, (station, (line, kind)) in enumerate(COMPARE_STATIONS.items()):
@@ -55,8 +54,7 @@ def make_sample(years=(2019, 2021), seed=42) -> pd.DataFrame:
         factor = np.ones(len(dates))
         if kind == "대학가형":
             factor *= np.where(semester, 1.0, 0.6)
-        factor *= np.where(covid, 0.72, 1.0)
-        night = np.where(covid[:, None] & (_H >= 21), 0.6, 1.0)
+        night = 1.0
 
         noise = lambda: rng.normal(1.0, 0.08, size=ride.shape).clip(0.5)
         ride = ride * factor[:, None] * night * scale * noise()

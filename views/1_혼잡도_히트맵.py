@@ -3,7 +3,7 @@ import streamlit as st
 
 from src.analysis import METRICS, weekday_hour_matrix
 from src.config import WEEKDAY_KO, hour_label
-from src.ui import CONGESTION_SCALE, choice, sidebar
+from src.ui import CONGESTION_SCALE, choice, data_note, sidebar
 
 df, station, year = sidebar()
 
@@ -24,3 +24,4 @@ fig.update_yaxes(title=None)
 fig.update_layout(height=640, coloraxis_colorbar=dict(orientation="h", y=-0.06, thickness=10, title=""))
 st.plotly_chart(fig, width="stretch")
 st.caption("붉을수록 붐비는 시간이에요. 칸을 누르면 평균 인원이 보여요.")
+data_note()

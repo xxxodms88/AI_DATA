@@ -4,7 +4,7 @@ import streamlit as st
 
 from src.clustering import cluster_stations, elbow, station_ratio_vectors
 from src.config import COMPARE_STATIONS, HOURS, hour_label
-from src.ui import GREY_SERIES, OLIVE, sidebar
+from src.ui import GREY_SERIES, OLIVE, data_note, sidebar
 
 df, station, year = sidebar()
 
@@ -48,3 +48,4 @@ st.subheader("③ 역별 군집 결과")
 result["예상 유형(config)"] = result["station"].map(lambda s: COMPARE_STATIONS.get(s, ("", "-"))[1])
 st.dataframe(result, hide_index=True, width="stretch")
 st.caption("‘유형’ 이름은 군집 중심 모양으로 자동 추정한 값입니다. 예상 유형과 비교해 상식적인지 꼭 확인하세요.")
+data_note()
