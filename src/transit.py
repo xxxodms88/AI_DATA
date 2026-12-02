@@ -120,9 +120,9 @@ def load_transit(include_bus: bool = True, day: str = "DAY") -> tuple[pd.DataFra
     지하철은 station = name = 역명, 버스는 station = 정류소 ID(ARS), name = 정류소명
     """
     sp = TRANSIT_DIR / "stations.csv"
-    tp = TRANSIT_DIR / f"timetable_{day}.csv"
-    if not tp.exists():
-        tp = TRANSIT_DIR / "timetable.csv"  # 요일 구분 없이 만든 파일
+    candidates = [TRANSIT_DIR / f"timetable_{day}.csv.gz", TRANSIT_DIR / f"timetable_{day}.csv",
+                  TRANSIT_DIR / "timetable.csv"]  # 마지막은 요일 구분 없이 만든 파일
+    tp = next((c for c in candidates if c.exists()), candidates[-1])
     if sp.exists() and tp.exists():
         stations, tt, subway_sample = pd.read_csv(sp), pd.read_csv(tp), False
     else:
@@ -147,6 +147,16 @@ def load_transit(include_bus: bool = True, day: str = "DAY") -> tuple[pd.DataFra
 
 
 # ------------------------------------------------------------------ 탐색
+def load_transfer_times() -> dict:
+    """{(호선, 역, 갈아탈 호선): 분} — 서울교통공사 환승역거리 소요시간 (없으면 빈 dict)."""
+    p = TRANSIT_DIR / "transfer_times.csv"
+    if not p.exists():
+        return {}
+    x = pd.read_csv(p)
+    # 계산값은 보행속도 1.2m/s 기준이라, 계단·대기를 생각해 1분을 더한다
+    return {(r.line, r.station, r.to_line): r.seconds / 60 + 1 for r in x.itertuples()}
+
+
 def _walk_min(km: float) -> float:
     return km * WALK_DETOUR / WALK_SPEED_KMH * 60 + 1  # +1분: 출구·횡단보도
 
@@ -155,6 +165,7 @@ def _walk_min(km: float) -> float:
 class Network:
     stations: pd.DataFrame
     timetable: pd.DataFrame
+    transfer_times: dict | None = None
     coords: dict = field(init=False)
     names: dict = field(init=False)
     modes: dict = field(init=False)
@@ -172,6 +183,8 @@ class Network:
         self.coords = {(r.line, r.station): (r.lat, r.lon) for r in st.itertuples()}
         self.names = {(r.line, r.station): r.name for r in st.itertuples()}
         self.modes = {(r.line, r.station): r.mode for r in st.itertuples()}
+        self.codes = ({(r.line, r.station): int(r.seq) for r in st.itertuples() if pd.notna(r.seq)}
+                      if "seq" in st else {})
 
         tt = self.timetable.copy()
         tt["station"] = tt["station"].astype(str)
@@ -192,11 +205,13 @@ class Network:
         by_name: dict = {}
         for n, name in self.names.items():
             by_name.setdefault(name, []).append(n)
+        xt = self.transfer_times or {}
         for group in by_name.values():
             for a in group:
                 for b in group:
                     if a != b:
-                        out[a][b] = TRANSFER_MIN
+                        # 실제 환승 소요시간이 있으면 그 값, 없으면 기본값
+                        out[a][b] = xt.get((a[0], self.names[a], b[0]), TRANSFER_MIN)
         # 가까운 노드끼리 (격자로 나눠서 주변 칸만 비교)
         cell = 0.005  # 약 500m
         grid: dict = {}
@@ -206,8 +221,8 @@ class Network:
             near = [m for dx in (-1, 0, 1) for dy in (-1, 0, 1) for m in grid.get((gx + dx, gy + dy), [])]
             for a in nodes:
                 for b in near:
-                    if a == b or a[0] == b[0]:
-                        continue
+                    if a == b or a[0] == b[0] or self.names[a] == self.names[b]:
+                        continue  # 같은 이름 역은 위에서 정한 환승 시간을 그대로 쓴다
                     km = haversine_km(*self.coords[a], *self.coords[b])
                     if km <= WALK_TRANSFER_KM:
                         t = max(_walk_min(km), 2.0)

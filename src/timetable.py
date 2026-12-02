@@ -10,11 +10,14 @@
 두 파일은 역 코드(시각표 '역사코드' = 좌표 '고유역번호(외부역코드)')로 잇는다. 역 이름은 좌표 파일 것을 쓴다.
 
 사용법
-    python -m src.timetable 시각표.csv 좌표.csv                 # 평일·토·일 세 개, 21시 이후, 1~8호선
-    python -m src.timetable 시각표.csv 좌표.csv --days DAY --after 22:00
-결과
-    data/transit/timetable_DAY.csv, timetable_SAT.csv, timetable_END.csv : trip_id, line, station, time
-    data/transit/stations.csv : line, station, seq, lat, lon
+    python -m src.timetable 시각표.csv 좌표.csv                 # 평일·토·일, 하루 전체, 1~8호선
+    python -m src.timetable 시각표.csv 좌표.csv --after 21:00   # 21시 이후 열차만 (막차 기능만 쓸 때)
+    python -m src.timetable 시각표.csv 좌표.csv --congestion 혼잡도.csv --transfers 환승소요시간.csv
+결과 (data/transit/)
+    timetable_DAY.csv.gz, timetable_SAT.csv.gz, timetable_END.csv.gz : trip_id, line, station, time
+    stations.csv : line, station, seq(=역 코드), lat, lon
+    congestion.csv : day, line, code, direction, slot(분), pct   ← 서울교통공사_지하철혼잡도정보 (15071311)
+    transfer_times.csv : line, station, to_line, seconds, meters  ← 서울교통공사_환승역거리 소요시간 정보 (15044419)
     (앱은 출발하는 날에 맞는 파일을 쓴다. 자정~새벽 4시는 전날 운행표로 본다.)
 """
 from __future__ import annotations
@@ -116,13 +119,66 @@ def convert(timetable_csv: str | Path, coords_csv: str | Path, day: str = "DAY",
     return timetable, stations, summary
 
 
+# ------------------------------------------------------------------ 혼잡도 · 환승 소요시간
+DIR_KO = {"UP": "상선", "DOWN": "하선", "IN": "내선", "OUT": "외선"}
+DAY_KO = {"평일": "DAY", "토요일": "SAT", "일요일": "END", "공휴일": "END"}
+STATION_ALIAS = {"이수": "총신대입구"}  # 환승 파일은 7호선 쪽을 '이수'로 적는다
+
+
+def convert_congestion(path) -> pd.DataFrame:
+    """30분 단위 열차 혼잡도(%)를 긴 형식으로. slot은 그 30분 구간의 시작(분, 자정 이후는 1440+)."""
+    c = _read(path)
+    slots = [col for col in c.columns if "시" in col and "분" in col]
+    long = c.melt(id_vars=["구분", "호선", "역번호", "상하구분"], value_vars=slots, var_name="slot_col", value_name="pct")
+
+    def slot_min(col):
+        h, m = col.replace("분", "").split("시")
+        v = int(h) * 60 + int(m)
+        return v + 1440 if v < 240 else v
+
+    long["slot"] = long["slot_col"].map(slot_min)
+    out = pd.DataFrame({
+        "day": long["구분"].str.strip().map(DAY_KO),
+        "line": long["호선"].astype(str).str.extract(r"(\d+)")[0] + "호선",
+        "code": pd.to_numeric(long["역번호"], errors="coerce"),
+        "direction": long["상하구분"].str.strip(),
+        "slot": long["slot"],
+        "pct": pd.to_numeric(long["pct"], errors="coerce"),
+    }).dropna()
+    out["code"] = out["code"].astype(int)
+    return out.sort_values(["day", "line", "code", "direction", "slot"])
+
+
+def convert_transfers(path) -> pd.DataFrame:
+    """환승역별 환승거리·소요시간 ('03:50' = 3분 50초)."""
+    x = _read(path)
+
+    def secs(v):
+        v = str(v).strip()
+        if ":" in v:
+            m, sec = v.split(":")[:2]
+            return int(m) * 60 + int(sec)
+        return int(float(v))
+
+    name = x["환승역명"].map(normalize_station).map(lambda n: STATION_ALIAS.get(n, n))
+    return pd.DataFrame({
+        "line": x["호선"].astype(str).str.extract(r"(\d+)")[0] + "호선",
+        "station": name,
+        "to_line": x["환승노선"].astype(str).str.extract(r"(\d+)")[0] + "호선",
+        "seconds": x["환승소요시간"].map(secs),
+        "meters": pd.to_numeric(x["환승거리"], errors="coerce"),
+    }).dropna(subset=["seconds"])
+
+
 def main():
     ap = argparse.ArgumentParser(description="열차운행시각표 → 막차 기능용 timetable.csv / stations.csv")
     ap.add_argument("timetable_csv", help="서울교통공사_서울 도시철도 열차운행시각표 CSV")
     ap.add_argument("coords_csv", help="서울교통공사_1_8호선 역사 좌표(위경도) 정보 CSV")
     ap.add_argument("--days", nargs="+", default=list(DAY_NAMES), choices=list(DAY_NAMES),
                     help="DAY=평일, SAT=토요일, END=일요일·공휴일 (기본: 셋 다)")
-    ap.add_argument("--after", default="21:00", help="이 시각 이후에도 달리는 열차만 (HH:MM)")
+    ap.add_argument("--after", default="04:00", help="이 시각 이후에도 달리는 열차만 (HH:MM, 기본: 하루 전체)")
+    ap.add_argument("--congestion", help="서울교통공사_지하철혼잡도정보 CSV (선택)")
+    ap.add_argument("--transfers", help="서울교통공사_환승역거리 소요시간 정보 CSV (선택)")
     ap.add_argument("--lines", nargs="+", default=[str(i) for i in range(1, 9)], help="호선 번호 (기본 1~8)")
     ap.add_argument("--out-dir", default=str(TRANSIT_DIR))
     a = ap.parse_args()
@@ -132,15 +188,24 @@ def main():
     all_stations = []
     for day in a.days:
         timetable, stations, s = convert(a.timetable_csv, a.coords_csv, day, a.after, a.lines)
-        timetable.to_csv(out / f"timetable_{day}.csv", index=False, encoding="utf-8-sig")
+        timetable.to_csv(out / f"timetable_{day}.csv.gz", index=False, compression="gzip")
+        (out / f"timetable_{day}.csv").unlink(missing_ok=True)  # 예전 형식 정리
         all_stations.append(stations)
-        print(f"저장 완료: {out}/timetable_{day}.csv ({s['rows']:,}행, 열차 {s['trips']:,}대, {DAY_NAMES[day]}, {a.after} 이후)")
+        print(f"저장 완료: {out}/timetable_{day}.csv.gz ({s['rows']:,}행, 열차 {s['trips']:,}대, {DAY_NAMES[day]}, {a.after} 이후)")
     stations = pd.concat(all_stations).drop_duplicates(["line", "station"]).sort_values(["line", "seq"])
     stations.to_csv(out / "stations.csv", index=False, encoding="utf-8-sig")
     print(f"           {out}/stations.csv ({len(stations)}개 역, {', '.join(s['lines'])})")
     if s["missing_rows"]:
         print(f"좌표가 없어 뺀 기록 {s['missing_rows']:,}행 (예: {', '.join(s['missing_codes'][:8])})"
               " — 서울교통공사 관할이 아닌 역입니다.")
+    if a.congestion:
+        c = convert_congestion(a.congestion)
+        c.to_csv(out / "congestion.csv", index=False, encoding="utf-8-sig")
+        print(f"저장 완료: {out}/congestion.csv ({len(c):,}행)")
+    if a.transfers:
+        x = convert_transfers(a.transfers)
+        x.to_csv(out / "transfer_times.csv", index=False, encoding="utf-8-sig")
+        print(f"저장 완료: {out}/transfer_times.csv ({len(x)}개 환승 경로)")
 
 
 if __name__ == "__main__":

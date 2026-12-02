@@ -8,7 +8,7 @@ import streamlit as st
 
 from src.config import TARGET_STATION
 from src.night_route import plan, summary
-from src.transit import DAY_TYPES, Network, load_transit, parse_time, service_day_type
+from src.transit import DAY_TYPES, Network, load_transfer_times, load_transit, parse_time, service_day_type
 from src.ui import EASE, FONT, LED, base_css, now_kst
 
 MODE_COLOR = {"지하철": "#A3AE2A", "심야버스": "#5B8FD9", "택시": LED, "도보": "#B8C0CC"}
@@ -59,7 +59,7 @@ NIGHT_CSS = f"""
 @st.cache_resource(show_spinner="노선·시간표 불러오는 중…")
 def get_network(include_bus: bool, day: str):
     stations, timetable, state = load_transit(include_bus=include_bus, day=day)
-    return Network(stations, timetable), state
+    return Network(stations, timetable, load_transfer_times()), state
 
 
 base_css()
