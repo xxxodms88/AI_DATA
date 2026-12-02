@@ -107,6 +107,12 @@ day = service_day_type(now)
 net, _ = get_route_network(day)
 
 ss = st.session_state
+qp = st.query_params
+if qp.get("line") in LINES:          # 처음 화면 노선도에서 누른 역
+    ss["live_line"] = qp["line"]
+    if qp.get("station"):
+        ss["live_station"] = qp["station"]
+    qp.clear()
 if ss.get("live_line") not in LINES:
     ss["live_line"] = "7호선"
 head = st.container()

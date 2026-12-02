@@ -526,3 +526,22 @@ def test_fetch_positions_failure_means_schedule_only():
     seen = []   # 체험 키는 5대까지만 요청
     fetch_positions("7호선", "sample", opener=lambda u: seen.append(u) or b'{"realtimePositionList": []}')
     assert "/sample/json/realtimePosition/0/5/" in seen[0]
+
+
+# ---------------- 처음 화면 노선도 ----------------
+from src.linemap import branches_of, line_map_html, main_line, transfers_of  # noqa: E402
+
+
+def test_line_map_snake_links_and_branch():
+    st = pd.DataFrame({"line": ["2호선"] * 6 + ["7호선"], "station": ["가가", "나나", "다다", "라라", "지지", "선선", "다다"],
+                       "seq": range(7), "lat": [37.5 + i / 100 for i in range(7)], "lon": [127.0] * 7})
+    rows = [("2-DAY-1-IN", "2호선", s, 600 + i) for i, s in enumerate(["가가", "나나", "다다", "라라"])]
+    rows += [("2-DAY-2-OUT", "2호선", s, 700 + i) for i, s in enumerate(["선선", "지지", "나나"])]     # 지선: 나나에서 갈라짐
+    rows += [("7-DAY-3-UP", "7호선", s, 800 + i) for i, s in enumerate(["다다"])]
+    net = Network(st, pd.DataFrame(rows, columns=["trip_id", "line", "station", "time"]))
+    main = main_line(net, "2호선")
+    assert main == ["가가", "나나", "다다", "라라"]
+    assert branches_of(net, "2호선", main) == [["나나", "지지", "선선"]]       # 갈림 역이 앞에
+    html = line_map_html("2호선", main, branches_of(net, "2호선", main), transfers_of(net), me="다다")
+    assert "station=%EB%8B%A4%EB%8B%A4" in html and 'class="stn xfer me"' in html   # 다다: 7호선 환승 + 고른 역
+    assert html.count('class="row"') == 2 + 1 and "지선" in html                  # 본선 4역 = 2줄, 지선 1줄

@@ -5,7 +5,7 @@ import streamlit as st
 
 from src.analysis import latest_month_fact
 from src.config import SERVICE_NAME, SERVICE_TAGLINE, TARGET_STATION
-from src.realtime import line_order
+from src.linemap import branches_of, line_map_html, main_line, transfers_of
 from src.route_view import label
 from src.transit import service_day_type
 from src.ui import (FONT, HAIRLINE, MUTED, NAVY, SECONDARY, base_css, choice, get_monthly,
@@ -37,10 +37,6 @@ base_css()
 st.markdown(CSS, unsafe_allow_html=True)
 ss = st.session_state
 
-# 역을 고르면 그 역 실시간 화면으로 (콜백에서 고른 값을 옮겨 두고, 본문에서 이동)
-if ss.pop("main_go", False):
-    st.switch_page(LIVE_PAGE)
-
 st.markdown(f'<h1 class="brand">{html.escape(SERVICE_NAME)}</h1>'
             f'<p class="tagline">{html.escape(SERVICE_TAGLINE)}</p>', unsafe_allow_html=True)
 
@@ -53,23 +49,14 @@ if fact:
 
 # ---------------------------------------------------------------- 노선 → 역
 st.markdown('<h2 class="sec">노선에서 역 찾기</h2>'
-            '<p class="sec-sub">역을 누르면 그 역으로 오는 열차가 지금 어디쯤인지 보여줘요</p>', unsafe_allow_html=True)
+            '<p class="sec-sub">역을 누르면 그 역으로 오는 열차가 지금 어디쯤인지 보여줘요. 동그라미가 큰 역은 갈아타는 역이에요</p>', unsafe_allow_html=True)
 now = now_kst()
 net, _ = get_route_network(service_day_type(now))
 line = choice("노선", LINES, default=ss.get("live_line", "7호선"), key="main_line")
-names = line_order(net, line)
-
-
-def pick():
-    v = ss.get("main_pick")
-    if v:
-        ss["live_line"], ss["live_station"] = line, v
-        ss["main_pick"] = None
-        ss["main_go"] = True
-
-
-st.pills("역", names, format_func=label, selection_mode="single", key="main_pick", on_change=pick,
-         label_visibility="collapsed")
+main_names = main_line(net, line)
+st.markdown(line_map_html(line, main_names, branches_of(net, line, main_names), transfers_of(net),
+                          me=TARGET_STATION if TARGET_STATION in main_names else None,
+                          circular=(line == "2호선"), label=label), unsafe_allow_html=True)
 
 # ---------------------------------------------------------------- 할 수 있는 것
 st.markdown('<h2 class="sec">이런 걸 할 수 있어요</h2>', unsafe_allow_html=True)
