@@ -1,0 +1,16 @@
+__pycache__/
+*.pyc
+.venv/
+.ipynb_checkpoints/
+.pytest_cache/
+# 원본/정제 CSV는 용량이 커서 커밋하지 않습니다 (README 참고)
+data/raw/*
+data/processed/*
+!data/raw/.gitkeep
+!data/processed/.gitkeep
+# 정제된 실제 데이터(비교 대상 14개 역만, 약 4.6MB)는 배포용으로 커밋한다
+!data/processed/subway_clean.csv
+!data/processed/subway_monthly.csv
+
+# API 키 (절대 커밋 금지)
+.streamlit/secrets.toml
