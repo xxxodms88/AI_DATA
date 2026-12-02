@@ -256,7 +256,7 @@ def test_real_processed_data_if_present():
 
 # ---------------- 열차운행시각표 변환 ----------------
 from src.timetable import convert as convert_timetable  # noqa: E402
-from src.transit import service_day_type  # noqa: E402
+from src.transit import fmt_time, service_day_type  # noqa: E402
 
 
 def _timetable_fixture(tmp_path):
@@ -341,3 +341,52 @@ def test_bus_schedule_last_after_4am_wraps():
     sch = pd.DataFrame([{"route": "N1", "first": "23:30", "last": "04:30", "headway_min": 60}])
     _, tt = build_timetable(routes, sch)
     assert tt["trip_id"].nunique() == 6          # 23:30, 00:30, ..., 04:30
+
+
+# ---------------- 역 → 역 길찾기 (환승·혼잡도) ----------------
+from src.journey import Congestion, congestion_level, describe, plan_journey  # noqa: E402
+from src.timetable import convert_congestion, convert_transfers  # noqa: E402
+
+
+def _journey_net():
+    st = pd.DataFrame({"line": ["2호선"] * 3 + ["7호선"] * 2, "station": ["가나", "다라", "대환", "대환", "마바"],
+                       "seq": [201, 202, 203, 701, 702],
+                       "lat": [37.50, 37.51, 37.52, 37.5201, 37.53], "lon": [126.90, 126.91, 126.92, 126.9201, 126.93]})
+    rows = []
+    for code, start in (("2001", "12:00"), ("2003", "12:05")):
+        t0 = parse_time(start)
+        rows += [(f"2-DAY-{code}-IN", "2호선", s, t0 + 5 * i) for i, s in enumerate(["가나", "다라", "대환"])]
+    rows += [("7-DAY-7001-UP", "7호선", "대환", parse_time("12:20")), ("7-DAY-7001-UP", "7호선", "마바", parse_time("12:26"))]
+    tt = pd.DataFrame(rows, columns=["trip_id", "line", "station", "time"])
+    return Network(st, tt, {("2호선", "대환", "7호선"): 4.0, ("7호선", "대환", "2호선"): 4.0})
+
+
+def test_journey_transfer_times_and_congestion():
+    net = _journey_net()
+    cong = Congestion(pd.DataFrame({"day": ["DAY", "DAY"], "line": ["2호선", "7호선"], "code": [201, 701],
+                                    "direction": ["내선", "상선"], "slot": [720, 720], "pct": [40.0, 120.0]}))
+    res = plan_journey(net, cong, "가나", "마바", parse_time("11:55"), "DAY")
+    best = res[0]
+    rides = [s for s in best["legs"] if s["kind"] == "ride"]
+    walk = next(s for s in best["legs"] if s["kind"] == "walk")
+    # 12:00 열차를 타도 같은 7호선 열차를 타게 되므로 더 늦은 12:05 열차를 권한다
+    assert fmt_time(best["board"]) == "12:05" and fmt_time(best["arrive"]) == "12:26"
+    assert best["transfers"] == 1 and walk["minutes"] == 4.0 and walk["from"] == "대환"
+    assert rides[0]["pct_board"] == 40.0 and rides[1]["pct_board"] == 120.0
+    assert congestion_level(40.0)[1] == "보통" and congestion_level(120.0)[1] == "붐빔"
+    assert describe(best)[0].startswith("12:05 가나 2호선 승차 (대환 방면, 혼잡 40%")
+    # 다음 열차가 없으면 대안도 없다, 막차 뒤에는 결과가 비어 있다
+    assert len(res) == 1 and plan_journey(net, cong, "가나", "마바", parse_time("12:30"), "DAY") == []
+
+
+def test_convert_congestion_and_transfers(tmp_path):
+    c = tmp_path / "cong.csv"
+    pd.DataFrame({"연번": [1], "구분": ["평일"], "호선": [7], "역번호": [2740], "출발역": ["숭실대입구"],
+                  "상하구분": ["상선"], "5시30분": [10.5], "23시30분": [30.0], "00시00분": [12.0]}).to_csv(c, index=False)
+    out = convert_congestion(c)
+    assert list(out["slot"]) == [330, 1410, 1440] and set(out["day"]) == {"DAY"} and out["code"].iloc[0] == 2740
+    x = tmp_path / "xfer.csv"
+    pd.DataFrame({"연번": [1, 2], "호선": ["2", "7"], "환승역명": ["대림", "이수"], "환승노선": ["7호선", "4호선"],
+                  "환승거리": [276, 171], "환승소요시간": ["03:50", "02:23"]}).to_csv(x, index=False)
+    t = convert_transfers(x)
+    assert list(t["seconds"]) == [230, 143] and t["station"].iloc[1] == "총신대입구" and t["to_line"].iloc[0] == "7호선"

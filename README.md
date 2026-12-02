@@ -13,6 +13,7 @@ streamlit run app.py
 ## 화면 구성과 디자인
 
 - **언제 탈까**(첫 화면): 역명판 → 혼잡 판정 한 문장 → 추천 → 05~24시 혼잡 막대. 휴대폰 우선.
+- **역에서 역까지**: 출발역·도착역·출발 시각을 고르면 실제 시각표로 "12:50 타면 13:23 도착", 갈아타는 역과 시각, 탈 때 열차 혼잡도를 보여줍니다.
 - **막차 놓쳤을 때**: 밤 화면(남색) + '막차 안내' 전광판 형태의 추천 경로.
 - **분석 근거**: 히트맵·피크·비교·역 유형 (발표용).
 - **디자인 규칙: `DESIGN.md`** (화면을 고치기 전에 읽기, PR 전 체크리스트 포함)
@@ -60,6 +61,7 @@ views/                   # 각 화면 (app.py 목록에 등록)
   3_조건_비교.py          # 학기/방학 · 평일/주말 · 2025 vs 2026 + t-검정
   4_역_유형_분석.py       # K-means 역 유형 분류 + 엘보우
   5_막차_택시비.py        # 막차 끊겼을 때 지하철+택시 최저 요금 경로
+  6_길찾기.py            # 역에서 역까지: 탈 열차, 환승 시각, 열차 혼잡도
 src/
   config.py              # 대상 역, 학사일정(2025·2026), 비교 연도
   preprocess.py          # [팀원 1] 수집·병합·정제
@@ -71,6 +73,8 @@ src/
   taxi.py                # 택시·지하철 요금 계산
   transit.py             # 노선·심야 시간표 + 막차 반영 경로 탐색
   night_route.py         # 택시비 최소 하차 위치 찾기
+  journey.py             # 역 → 역 경로, 환승, 열차 혼잡도
+  timetable.py           # 열차 시각표·혼잡도·환승시간 원본 → data/transit/ 변환
   bus.py                 # 심야버스 노선·배차 -> 시간표 변환
   sample_data.py         # 개발용 가짜 데이터
   ui.py                  # 디자인 토큰, 역명판·혼잡 막대, 공통 사이드바
@@ -94,15 +98,19 @@ tests/test_core.py       # python -m pytest -q
 | 파일 | 컬럼 | 출처 |
 |------|------|------|
 | `stations.csv` | line, station, seq, lat, lon | 서울교통공사_1_8호선 역사 좌표(위경도) 정보 (data.go.kr 15099316) |
-| `timetable_DAY.csv`, `timetable_SAT.csv`, `timetable_END.csv` | trip_id, line, station, time | 서울교통공사_서울 도시철도 열차운행시각표 (data.go.kr 15098251), 21시 이후 열차만 |
+| `timetable_DAY.csv.gz`, `timetable_SAT.csv.gz`, `timetable_END.csv.gz` | trip_id, line, station, time | 서울교통공사_서울 도시철도 열차운행시각표 (data.go.kr 15098251), 하루 전체 |
+| `congestion.csv` | day, line, code, direction, slot, pct | 서울교통공사_지하철혼잡도정보 (data.go.kr 15071311), 30분 단위 |
+| `transfer_times.csv` | line, station, to_line, seconds, meters | 서울교통공사_환승역거리 소요시간 정보 (data.go.kr 15044419) |
 | `bus_routes.csv` | route, seq, stop_id, stop_name, lat, lon | 서울 열린데이터광장 '서울시 버스 노선 정보 조회'(OA-1095) xlsx에서 변환 (아래 명령) |
 | `bus_schedule.csv` | route, first, last, headway_min | N버스 노선별 첫차·막차·배차간격 (서울버스 앱·버스정보 사이트에서 확인해 입력) |
 
-시간표가 바뀌면 두 파일을 다시 받아 변환합니다 (키 필요 없음).
+시간표가 바뀌면 파일을 다시 받아 변환합니다 (키 필요 없음).
 
 ```bash
-python -m src.timetable 열차운행시각표.csv 역사좌표.csv
+python -m src.timetable 열차운행시각표.csv 역사좌표.csv --congestion 지하철혼잡도.csv --transfers 환승역거리소요시간.csv
 ```
+
+**역에서 역까지** 화면은 같은 시각표로 가장 빨리 도착하는 열차를 찾고, 같은 시각에 도착한다면 출발역에서 가장 늦게 떠나는 열차를 권합니다. 환승 시간은 환승역마다 잰 값(+1분)을 쓰고, 열차 혼잡도는 그 역을 그 방향으로 떠나는 30분 단위 값(정원 대비 %)입니다.
 
 9호선과 코레일 구간(1호선 일부 등)은 좌표 파일에 없어서 빠집니다.
 
