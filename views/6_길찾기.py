@@ -11,8 +11,8 @@ from streamlit.errors import StreamlitAPIException
 from src.config import TARGET_STATION
 from src.journey import Congestion, load_congestion, plan_journey
 from src.route_view import label, render
-from src.transit import DAY_TYPES, Network, load_transfer_times, load_transit, parse_time, service_day_type
-from src.ui import FONT, MUTED, NAVY, SECONDARY, base_css, now_kst
+from src.transit import DAY_TYPES, parse_time, service_day_type
+from src.ui import FONT, MUTED, NAVY, SECONDARY, base_css, get_route_network, now_kst
 
 CSS = f"""
 <style>
@@ -26,10 +26,8 @@ CSS = f"""
 """
 
 
-@st.cache_resource(show_spinner="시각표 불러오는 중…")
 def get_network(day: str):
-    stations, timetable, state = load_transit(include_bus=False, day=day)
-    return Network(stations, timetable, load_transfer_times()), state
+    return get_route_network(day)
 
 
 @st.cache_resource(show_spinner=False)

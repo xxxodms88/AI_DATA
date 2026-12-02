@@ -4,12 +4,16 @@
 """
 import streamlit as st
 
-st.set_page_config(page_title="숭실대입구 언제 탈까", page_icon="🚇", layout="centered",
+from src.config import SERVICE_NAME  # noqa: E402
+
+st.set_page_config(page_title=SERVICE_NAME, page_icon="🚇", layout="centered",
                    initial_sidebar_state="collapsed")
 
 pg = st.navigation({
     "": [
-        st.Page("views/0_홈.py", title="언제 탈까", icon=":material/schedule:", default=True),
+        st.Page("views/main.py", title="처음", icon=":material/home:", default=True),
+        st.Page("views/7_역_실시간.py", title="역 실시간", icon=":material/train:"),
+        st.Page("views/0_홈.py", title="언제 탈까", icon=":material/schedule:"),
         st.Page("views/6_길찾기.py", title="역에서 역까지", icon=":material/route:"),
         st.Page("views/5_막차_택시비.py", title="막차 놓쳤을 때", icon=":material/local_taxi:"),
     ],

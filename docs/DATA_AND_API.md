@@ -30,6 +30,8 @@
 | 2 | **남은 일** | 서울특별시_노선정보조회 서비스 (data.go.kr 15000193, `getRouteInfo`) | 공공데이터포털 일반 인증키 (활용신청) | N버스 첫차·막차·배차간격 → `bus_schedule.csv` | 내 컴퓨터의 `.streamlit/secrets.toml`에 `DATA_GO_KR_SERVICE_KEY = "키"` → `python -m src.bus schedule` → 만들어진 `bus_schedule.csv`만 커밋 |
 | 3 | 선택 | 카카오 로컬 API (주소 → 좌표) | Kakao Developers 앱의 REST API 키 | 목적지를 주소로 입력 | `.streamlit/secrets.toml` |
 | 4 | 선택 | 카카오모빌리티 길찾기 API | 위와 같은 REST API 키 (카카오내비 API 사용 설정 필요) | 직선거리 추정 대신 실제 도로거리·택시요금 | `.streamlit/secrets.toml` |
+| 5 | 선택(권장) | 서울시 지하철 실시간 열차 위치정보 (열린데이터광장 OA-12601) | 서울 열린데이터광장 인증키 신청 → **실시간 지하철** 키 | 역 실시간: 열차 위치·지연 | `.streamlit/secrets.toml`의 `SEOUL_SUBWAY_KEY` (없으면 체험 키, 노선당 5대) |
+| 6 | 선택 | 서울교통공사_빠른하차정보 (data.go.kr 15143840) | 공공데이터포털 일반 인증키 (활용신청, 자동승인) | 앉아 갈 칸 찾기(설계 중) | `DATA_GO_KR_SERVICE_KEY` |
 
 \* 2번은 키 대신 손으로 채워도 됩니다. N버스 첫차·막차·배차는 서울버스 앱에서 확인해 CSV에 직접 적으면 됩니다. 노선이 몇 개 안 되면 그 편이 빠릅니다.
 

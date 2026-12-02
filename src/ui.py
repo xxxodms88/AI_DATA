@@ -221,6 +221,14 @@ def congestion_strip(profile, target_hour: int | None = None, best_hour: int | N
 """, unsafe_allow_html=True)
 
 
+@st.cache_resource(show_spinner="시각표 불러오는 중…")
+def get_route_network(day: str):
+    """지하철 시각표 네트워크 (역에서 역까지·역 실시간 화면이 같이 씀)."""
+    from src.transit import Network, load_transfer_times, load_transit
+    stations, timetable, state = load_transit(include_bus=False, day=day)
+    return Network(stations, timetable, load_transfer_times()), state
+
+
 @st.cache_data(show_spinner=False)
 def get_monthly():
     return load_monthly()

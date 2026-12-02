@@ -487,3 +487,42 @@ def test_fetch_schedule_accepts_encoding_key_and_explains_401(tmp_path):
     import pytest
     with pytest.raises(SystemExit, match="15000193"):
         fetch_schedule("abc", routes, tmp_path / "out2.csv", opener=deny)
+
+
+# ---------------- 역 실시간 (실시간 위치 + 시각표) ----------------
+from datetime import datetime as _dt  # noqa: E402
+
+from src.realtime import fetch_positions, line_order, parse_positions, station_board  # noqa: E402
+
+
+def _live_net():
+    st = pd.DataFrame({"line": ["7호선"] * 4, "station": ["가가", "나나", "다다", "라라"], "seq": [1, 2, 3, 4],
+                       "lat": [37.50, 37.51, 37.52, 37.53], "lon": [126.90, 126.91, 126.92, 126.93]})
+    rows = [("7-DAY-7001-DOWN", "7호선", s, parse_time("12:00") + 3 * i) for i, s in enumerate(["가가", "나나", "다다", "라라"])]
+    rows += [("7-DAY-7003-DOWN", "7호선", s, parse_time("12:10") + 3 * i) for i, s in enumerate(["가가", "나나", "다다", "라라"])]
+    return Network(st, pd.DataFrame(rows, columns=["trip_id", "line", "station", "time"]))
+
+
+def test_live_position_shifts_eta_by_delay():
+    net = _live_net()
+    data = {"realtimePositionList": [{"trainNo": "7001", "statnNm": "나나", "trainSttus": "2", "updnLine": "1",
+                                      "statnTnm": "라라", "recptnDt": "2026-12-03 12:05:00", "lstcarAt": "1"}]}
+    live = parse_positions(data, "7호선")
+    assert live[0]["dir"] == "DOWN" and live[0]["status"] == "출발"
+    board = station_board(net, "7호선", "다다", parse_time("12:05"), live, received_now=_dt(2026, 12, 3, 12, 5, 20))
+    a, b = board["라라"]
+    # 7001: 시각표상 나나 12:03 출발인데 12:05에 출발 → 2분 늦음, 다다 도착 12:06 → 12:08
+    assert a.train_no == "7001" and a.live and round(a.delay) == 2 and fmt_time(a.eta) == "12:08"
+    assert a.last_train and a.age_s == 20 and "나나 출발" in a.where
+    # 실시간이 없는 7003은 시각표 그대로
+    assert b.train_no == "7003" and not b.live and fmt_time(b.eta) == "12:16"
+    assert line_order(net, "7호선") == ["가가", "나나", "다다", "라라"]
+
+
+def test_fetch_positions_failure_means_schedule_only():
+    def boom(url):
+        raise OSError("blocked")
+    assert fetch_positions("7호선", "sample", opener=boom) == []
+    seen = []   # 체험 키는 5대까지만 요청
+    fetch_positions("7호선", "sample", opener=lambda u: seen.append(u) or b'{"realtimePositionList": []}')
+    assert "/sample/json/realtimePosition/0/5/" in seen[0]
