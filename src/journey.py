@@ -95,6 +95,8 @@ def _leg_details(net: Network, cong: Congestion, day: str, legs: list[dict]) -> 
                 "board": ride[0][1], "alight": ride[-1][1], "stops": len(ride) - 1,
                 "toward": net.names[stops[-1][0]], "direction": direction,
                 "pct_board": along[0][2] if along else None,
+                # 지나는 역마다 (역, 시각, 그 역을 떠날 때 혼잡도). 내리는 역은 혼잡도 없음
+                "path": along + [(net.names[ride[-1][0]], ride[-1][1], None)],
                 "worst": worst, "km": km,
             })
         else:
@@ -159,6 +161,12 @@ def plan_journey(net: Network, cong: Congestion, origin: str, dest: str, depart:
         })
         t = board + 0.01  # 다음 열차부터 다시
     return results
+
+
+def peak_pct(result: dict) -> float | None:
+    """경로 전체에서 가장 붐빌 때의 혼잡도(%) — 열차 고르기 카드에 쓴다."""
+    vals = [p for s in result["legs"] if s["kind"] == "ride" for _, _, p in s["path"] if p is not None]
+    return max(vals) if vals else None
 
 
 def describe(result: dict) -> list[str]:

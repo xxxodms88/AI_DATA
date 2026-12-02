@@ -390,3 +390,46 @@ def test_convert_congestion_and_transfers(tmp_path):
                   "환승거리": [276, 171], "환승소요시간": ["03:50", "02:23"]}).to_csv(x, index=False)
     t = convert_transfers(x)
     assert list(t["seconds"]) == [230, 143] and t["station"].iloc[1] == "총신대입구" and t["to_line"].iloc[0] == "7호선"
+
+
+# ---------------- 열차 카드 (역에서 역까지 시안 A) ----------------
+from src.route_view import calmest, payload, render  # noqa: E402
+
+
+def _fake_result(board, arrive, pcts):
+    path = [(f"역{i}", board + i, p) for i, p in enumerate(pcts)] + [("끝", arrive, None)]
+    ride = {"kind": "ride", "line": "2호선", "from": "가나", "to": "끝", "toward": "끝", "board": board,
+            "alight": arrive, "stops": len(pcts), "pct_board": pcts[0], "worst": max(path[:-1], key=lambda x: x[2]),
+            "path": path, "km": 5.0}
+    return {"board": board, "arrive": arrive, "legs": [ride], "transfers": 0, "minutes": arrive - board,
+            "wait": 0, "fare": 1550}
+
+
+def test_calmest_train_and_tip():
+    rs = [_fake_result(480, 500, [70, 133]), _fake_result(485, 505, [60, 125]), _fake_result(490, 510, [50, 95])]
+    assert calmest(rs) == 2
+    p = payload(rs)
+    assert "08:10" in p["trains"][0]["tip"] and "133% → <b>95%</b>" in p["trains"][0]["tip"]
+    assert p["trains"][2]["tip"].startswith("이 열차가 가장 덜 붐벼요")
+    # 차이가 10%p 미만이면 '덜 붐빔' 표시를 하지 않는다
+    assert calmest([_fake_result(480, 500, [70, 100]), _fake_result(485, 505, [60, 95])]) is None
+    # 혼잡도 정보가 없으면 회색 막대, 표시 없음
+    none = payload([_fake_result(480, 500, [None])])
+    assert none["calm"] is None and none["trains"][0]["bars"] == ["#C9CDD3"]
+
+
+def test_render_escapes_script_end():
+    rs = [_fake_result(480, 500, [70])]
+    rs[0]["legs"][0]["from"] = "</script><b>"
+    html = render(rs)
+    assert "</script><b>" not in html and "__DATA__" not in html
+
+
+def test_bus_secret_key_from_toml(tmp_path):
+    from src.bus import secret_key
+    p = tmp_path / "secrets.toml"
+    assert secret_key(p) is None
+    p.write_text('DATA_GO_KR_SERVICE_KEY = "  abc+/=  "\n', encoding="utf-8")
+    assert secret_key(p) == "abc+/="
+    p.write_text('DATA_GO_KR_SERVICE_KEY = ""\n', encoding="utf-8")
+    assert secret_key(p) is None

@@ -13,7 +13,7 @@ streamlit run app.py
 ## 화면 구성과 디자인
 
 - **언제 탈까**(첫 화면): 역명판 → 혼잡 판정 한 문장 → 추천 → 05~24시 혼잡 막대. 휴대폰 우선.
-- **역에서 역까지**: 출발역·도착역·출발 시각을 고르면 실제 시각표로 "12:50 타면 13:23 도착", 갈아타는 역과 시각, 탈 때 열차 혼잡도를 보여줍니다.
+- **역에서 역까지**: 출발역·도착역·출발 시각을 고르면 다음 열차 10대를 카드로 보여줍니다. 카드를 누르면 "08:31 타면 09:02 도착", 갈아타는 역과 시각, 탈 때 열차 혼잡도가 바로 바뀌고, 덜 붐비는 열차를 따로 표시합니다.
 - **막차 놓쳤을 때**: 밤 화면(남색) + '막차 안내' 전광판 형태의 추천 경로.
 - **분석 근거**: 히트맵·피크·비교·역 유형 (발표용).
 - **디자인 규칙: `DESIGN.md`** (화면을 고치기 전에 읽기, PR 전 체크리스트 포함)
@@ -74,6 +74,7 @@ src/
   transit.py             # 노선·심야 시간표 + 막차 반영 경로 탐색
   night_route.py         # 택시비 최소 하차 위치 찾기
   journey.py             # 역 → 역 경로, 환승, 열차 혼잡도
+  route_view.py          # 역에서 역까지 열차 카드 데이터 (그리기는 route_cards.html)
   timetable.py           # 열차 시각표·혼잡도·환승시간 원본 → data/transit/ 변환
   bus.py                 # 심야버스 노선·배차 -> 시간표 변환
   sample_data.py         # 개발용 가짜 데이터
@@ -118,11 +119,13 @@ python -m src.timetable 열차운행시각표.csv 역사좌표.csv --congestion 
 `data/transit/bus_routes.csv`에 들어 있습니다. 첫차·막차·배차간격은 파일로 공개되지 않아서 아직 비어 있고,
 그동안 앱은 지하철만 계산합니다. 둘 중 하나로 `data/transit/bus_schedule.csv`를 만들면 바로 반영됩니다.
 
-1. API (권장): 공공데이터포털에서 **서울특별시_노선정보조회 서비스**(data.go.kr 15000193) 활용신청 → 일반 인증키(Decoding)를 받아 내 컴퓨터에서
+1. API (권장): 공공데이터포털에서 **서울특별시_노선정보조회 서비스**(data.go.kr 15000193) 활용신청 → 일반 인증키(Decoding)를 받습니다.
+   내 컴퓨터에서 `.streamlit/secrets.toml.example`을 복사해 `.streamlit/secrets.toml`로 저장하고, `DATA_GO_KR_SERVICE_KEY = "발급받은키"`를 채운 뒤
    ```bash
-   DATA_GO_KR_SERVICE_KEY=발급받은키 python -m src.bus schedule
+   python -m src.bus schedule
    ```
-   키는 저장소·단톡방에 올리지 마세요.
+   만들어진 `data/transit/bus_schedule.csv`만 커밋합니다. 키는 `secrets.toml`에만 두고 저장소·단톡방·채팅에 올리지 마세요
+   (`secrets.toml`은 `.gitignore`에 들어 있습니다).
 2. 손으로: `data/transit/bus_schedule_template.csv`를 서울버스 앱에서 본 값으로 채워 `bus_schedule.csv`로 저장
    (`first`, `last`는 기점 기준 `HH:MM`, `headway_min`은 분).
 

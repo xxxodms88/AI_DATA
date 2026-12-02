@@ -203,6 +203,18 @@ def fetch_schedule(key: str, routes_csv: Path = TRANSIT_DIR / "bus_routes.csv",
     return df
 
 
+SECRETS = Path(__file__).resolve().parent.parent / ".streamlit" / "secrets.toml"
+
+
+def secret_key(path: Path = SECRETS) -> str | None:
+    """.streamlit/secrets.toml의 DATA_GO_KR_SERVICE_KEY (저장소에 올라가지 않는 파일)."""
+    if not path.exists():
+        return None
+    import tomllib
+    with open(path, "rb") as f:
+        return (tomllib.load(f).get("DATA_GO_KR_SERVICE_KEY") or "").strip() or None
+
+
 def main():
     ap = argparse.ArgumentParser(description="심야버스 노선 데이터 변환")
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -211,7 +223,7 @@ def main():
     c.add_argument("--routes", nargs="+", help="예: N13 N16 N61 (비우면 --night)")
     c.add_argument("--night", action="store_true", help="N으로 시작하는 심야버스 노선 전부")
     s = sub.add_parser("schedule", help="API로 첫차·막차·배차간격 받기 → bus_schedule.csv")
-    s.add_argument("--key", help="공공데이터포털 인증키(Decoding). 비우면 환경변수 DATA_GO_KR_SERVICE_KEY")
+    s.add_argument("--key", help="공공데이터포털 인증키(Decoding). 비우면 환경변수 DATA_GO_KR_SERVICE_KEY, 그다음 .streamlit/secrets.toml")
     args = ap.parse_args()
     if args.cmd == "convert":
         if not args.routes and not args.night:
@@ -219,9 +231,10 @@ def main():
         convert(args.csv, args.routes, night_only=args.night)
     else:
         import os
-        key = args.key or os.environ.get("DATA_GO_KR_SERVICE_KEY")
+        key = args.key or os.environ.get("DATA_GO_KR_SERVICE_KEY") or secret_key()
         if not key:
-            ap.error("인증키가 없습니다. --key 또는 환경변수 DATA_GO_KR_SERVICE_KEY")
+            ap.error("인증키가 없습니다. .streamlit/secrets.toml에 DATA_GO_KR_SERVICE_KEY = \"키\" 를 넣거나 "
+                     "환경변수 DATA_GO_KR_SERVICE_KEY를 설정하세요")
         fetch_schedule(key)
 
 

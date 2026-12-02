@@ -25,7 +25,7 @@
 | # | 필수 | API | 발급처 | 무엇에 쓰나 | 넣는 곳 |
 |---|------|-----|--------|-------------|---------|
 | 1 | 필요 없음 | 지하철 열차 시간표 API (OA-101, OA-109) | - | 파일(A-5)로 대신함 | - |
-| 2 | **남은 일** | 서울특별시_노선정보조회 서비스 (data.go.kr 15000193, `getRouteInfo`) | 공공데이터포털 일반 인증키 (활용신청) | N버스 첫차·막차·배차간격 → `bus_schedule.csv` | 내 컴퓨터에서 `DATA_GO_KR_SERVICE_KEY=키 python -m src.bus schedule` |
+| 2 | **남은 일** | 서울특별시_노선정보조회 서비스 (data.go.kr 15000193, `getRouteInfo`) | 공공데이터포털 일반 인증키 (활용신청) | N버스 첫차·막차·배차간격 → `bus_schedule.csv` | 내 컴퓨터의 `.streamlit/secrets.toml`에 `DATA_GO_KR_SERVICE_KEY = "키"` → `python -m src.bus schedule` → 만들어진 `bus_schedule.csv`만 커밋 |
 | 3 | 선택 | 카카오 로컬 API (주소 → 좌표) | Kakao Developers 앱의 REST API 키 | 목적지를 주소로 입력 | `.streamlit/secrets.toml` |
 | 4 | 선택 | 카카오모빌리티 길찾기 API | 위와 같은 REST API 키 (카카오내비 API 사용 설정 필요) | 직선거리 추정 대신 실제 도로거리·택시요금 | `.streamlit/secrets.toml` |
 
