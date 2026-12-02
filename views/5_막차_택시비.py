@@ -8,7 +8,7 @@ import streamlit as st
 
 from src.config import TARGET_STATION
 from src.night_route import plan, summary
-from src.transit import Network, load_transit, parse_time
+from src.transit import DAY_TYPES, Network, load_transit, parse_time, service_day_type
 from src.ui import EASE, FONT, LED, base_css, now_kst
 
 MODE_COLOR = {"지하철": "#A3AE2A", "심야버스": "#5B8FD9", "택시": LED, "도보": "#B8C0CC"}
@@ -57,8 +57,8 @@ NIGHT_CSS = f"""
 
 
 @st.cache_resource(show_spinner="노선·시간표 불러오는 중…")
-def get_network(include_bus: bool):
-    stations, timetable, state = load_transit(include_bus=include_bus)
+def get_network(include_bus: bool, day: str):
+    stations, timetable, state = load_transit(include_bus=include_bus, day=day)
     return Network(stations, timetable), state
 
 
@@ -71,12 +71,16 @@ st.markdown('<h1 class="night-title">막차 놓쳤을 때</h1>'
 answer = st.container()  # 답을 위에 보여주고, 입력은 그 아래에 둔다
 st.markdown('<p class="night-sub" style="margin-top:1rem">출발·도착 바꾸기</p>', unsafe_allow_html=True)
 use_bus = st.toggle("심야버스도 탈게요", value=True)
-net, state = get_network(use_bus)
 
-subway_names = sorted({net.names[n] for n in net.coords if net.modes[n] == "지하철"})
 now = now_kst()
 late = now.hour >= 22 or now.hour < 4
 default_t = time(now.hour, now.minute - now.minute % 5) if late else time(0, 30)
+# 운행표: 오늘 밤(새벽 4시 전은 전날)에 맞춰 고르고, 아래 '더 정확하게'에서 바꿀 수 있다
+default_day = service_day_type(now if late else now.replace(hour=23))
+day = st.session_state.get("day_type") or default_day  # 선택을 풀면 None이 되므로
+net, state = get_network(use_bus, day)
+
+subway_names = sorted({net.names[n] for n in net.coords if net.modes[n] == "지하철"})
 
 c1, c2 = st.columns(2)
 origin = c1.selectbox("지금 있는 역", subway_names,
@@ -90,6 +94,8 @@ lat0, lon0 = net.coords[net.nodes_of(dest_station)[0]]
 dest = (lat0 + off / 111.0, lon0)  # 역에서 북쪽으로 off km 떨어진 지점으로 근사
 
 with st.expander("더 정확하게"):
+    st.segmented_control("운행표", list(DAY_TYPES), format_func=DAY_TYPES.get, default=default_day,
+                         key="day_type", help="새벽 4시 전에 출발하면 전날 운행표를 써요 (금요일 밤 0시 30분 → 평일)")
     if st.checkbox("집 좌표 직접 넣기"):
         d1, d2 = st.columns(2)
         dest = (d1.number_input("위도", value=dest[0], format="%.4f"),
@@ -125,7 +131,7 @@ with answer:
         f'<div class="board-row"><span>{t}</span><span class="what">{w}<small>{sm}</small></span></div>'
         for t, w, sm in rows)
     st.markdown(f'<div class="board" role="region" aria-label="추천 경로"><div class="board-head">'
-                f'{html.escape(origin)}에서 {html.escape(dest_station)} 근처 집까지</div>'
+                f'{html.escape(origin)}에서 {html.escape(dest_station)} 근처 집까지 ({DAY_TYPES[day]} 운행표)</div>'
                 f'{board_rows}</div>', unsafe_allow_html=True)
 
     fare_sub = (f"바로 택시를 타면 {s['direct_fare']:,}원이에요. <b>{s['saving']:,}원</b> 아낄 수 있어요."

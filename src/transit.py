@@ -49,12 +49,12 @@ _LINE7 = [
 
 
 def parse_time(s) -> float:
-    """'23:50' -> 1430, '00:10' / '24:10' -> 1450 (자정 넘으면 1440 이상)"""
+    """'23:50' -> 1430, '00:10' / '24:10' -> 1450, '24:14:40' -> 1454.67 (자정 넘으면 1440 이상)"""
     if isinstance(s, (int, float)):
         m = float(s)
     else:
-        h, mi = str(s).strip().split(":")[:2]
-        m = int(h) * 60 + int(mi)
+        parts = str(s).strip().split(":")
+        m = int(parts[0]) * 60 + int(parts[1]) + (int(parts[2]) / 60 if len(parts) > 2 else 0)
     return m + 1440 if m < DAY_START_MIN else m
 
 
@@ -103,13 +103,26 @@ def sample_timetable() -> pd.DataFrame:
 
 
 # ------------------------------------------------------------------ 데이터 로드
-def load_transit(include_bus: bool = True) -> tuple[pd.DataFrame, pd.DataFrame, dict]:
+DAY_TYPES = {"DAY": "평일", "SAT": "토요일", "END": "일요일·공휴일"}
+
+
+def service_day_type(when) -> str:
+    """출발 시각의 운행표 종류. 새벽 4시 전은 전날 운행표 (금요일 밤 0시 30분 → 평일)."""
+    import datetime as _dt
+    d = when - _dt.timedelta(hours=4)
+    return "SAT" if d.weekday() == 5 else "END" if d.weekday() == 6 else "DAY"
+
+
+def load_transit(include_bus: bool = True, day: str = "DAY") -> tuple[pd.DataFrame, pd.DataFrame, dict]:
     """(stations, timetable, 상태) - 상태: {'subway_sample': bool, 'bus': '실제'|'샘플'|'없음'}
 
     stations 컬럼: line, station(노드 ID), name(화면 표시 이름), lat, lon
     지하철은 station = name = 역명, 버스는 station = 정류소 ID(ARS), name = 정류소명
     """
-    sp, tp = TRANSIT_DIR / "stations.csv", TRANSIT_DIR / "timetable.csv"
+    sp = TRANSIT_DIR / "stations.csv"
+    tp = TRANSIT_DIR / f"timetable_{day}.csv"
+    if not tp.exists():
+        tp = TRANSIT_DIR / "timetable.csv"  # 요일 구분 없이 만든 파일
     if sp.exists() and tp.exists():
         stations, tt, subway_sample = pd.read_csv(sp), pd.read_csv(tp), False
     else:

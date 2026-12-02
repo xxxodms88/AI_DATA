@@ -250,3 +250,62 @@ def test_real_processed_data_if_present():
     assert not is_sample and "숭실대입구" in set(df["station"])
     # 같은 달·역 중복이 없어야 함
     assert not m.duplicated(["month", "line", "station", "hour"]).any()
+
+
+
+# ---------------- 열차운행시각표 변환 ----------------
+from src.timetable import convert as convert_timetable  # noqa: E402
+from src.transit import service_day_type  # noqa: E402
+
+
+def _timetable_fixture(tmp_path):
+    rows = [  # 7호선 하행 막차 두 대: 하나는 끝까지, 하나는 중간(B)에서 끝남
+        ("1", "7", "2739", "A역", "DAY", "DOWN", "0", "7001", "", "23:50:00", "A역", "C역"),
+        ("2", "7", "2740", "B역", "DAY", "DOWN", "0", "7001", "23:52:00", "23:52:30", "A역", "C역"),
+        ("3", "7", "2741", "C역", "DAY", "DOWN", "0", "7001", "23:55:00", "", "A역", "C역"),
+        ("4", "7", "2739", "A역", "DAY", "DOWN", "0", "7003", "", "24:20:00", "A역", "B역"),
+        ("5", "7", "2740", "B역", "DAY", "DOWN", "0", "7003", "24:22:00", "", "A역", "B역"),
+        ("6", "7", "2739", "A역", "SAT", "DOWN", "0", "7101", "", "23:40:00", "A역", "B역"),
+        ("7", "7", "2740", "B역", "SAT", "DOWN", "0", "7101", "23:42:00", "", "A역", "B역"),
+        ("8", "1", "1800", "코레일역", "DAY", "UP", "0", "K1", "", "23:30:00", "X", "Y"),  # 좌표 없는 역
+        ("9", "7", "2739", "A역", "DAY", "DOWN", "0", "7000", "", "12:00:00", "A역", "C역"),  # 낮 열차
+    ]
+    cols = ["고유번호", "호선", "역사코드", "역사명", "주중주말", "방향", "급행여부", "열차코드",
+            "열차도착시간", "열차출발시간", "출발역", "도착역"]
+    tt = tmp_path / "tt.csv"
+    pd.DataFrame(rows, columns=cols).to_csv(tt, index=False, encoding="cp949")
+    coords = tmp_path / "coords.csv"
+    pd.DataFrame({"연번": [1, 2, 3], "호선": [7, 7, 7], "고유역번호(외부역코드)": [2739, 2740, 2741],
+                  "역명": ["가나역", "다라역", "마바역"], "위도": [37.50, 37.51, 37.52], "경도": [126.95] * 3}
+                 ).to_csv(coords, index=False, encoding="cp949")
+    return tt, coords
+
+
+def test_timetable_convert_keeps_short_turn_and_drops_unknown(tmp_path):
+    tt, coords = _timetable_fixture(tmp_path)
+    timetable, stations, summary = convert_timetable(tt, coords, day="DAY", after="21:00")
+    assert summary["trips"] == 2 and summary["missing_rows"] == 1          # 낮 열차·좌표 없는 역 제외
+    assert set(stations["station"]) == {"가나", "다라", "마바"}            # 이름은 좌표 파일 것 ('역' 떼기)
+    short = timetable[timetable["trip_id"].str.contains("7003")]
+    assert list(short["station"]) == ["가나", "다라"] and short["time"].iloc[-1] == "24:22:00"
+    # 그대로 막차 탐색에 넣으면 B(나)에서 끝나는 막차가 반영된다
+    tt2 = timetable.assign(time=timetable["time"].map(parse_time))
+    net = Network(stations, tt2)
+    arr, _ = net.earliest_arrivals("가나", parse_time("24:00"))
+    assert arr[("7호선", "다라")] < float("inf") and arr[("7호선", "마바")] == float("inf")
+
+
+def test_timetable_convert_by_day(tmp_path):
+    tt, coords = _timetable_fixture(tmp_path)
+    timetable, _, summary = convert_timetable(tt, coords, day="SAT", after="21:00")
+    assert summary["trips"] == 1 and timetable["trip_id"].str.contains("SAT").all()
+
+
+def test_service_day_type_counts_after_midnight_as_previous_day():
+    import datetime as dt
+    fri_night = dt.datetime(2026, 12, 4, 23, 30)      # 금요일
+    sat_0030 = dt.datetime(2026, 12, 5, 0, 30)        # 토요일 새벽 = 금요일 운행
+    sat_night = dt.datetime(2026, 12, 5, 23, 0)
+    sun_0100 = dt.datetime(2026, 12, 6, 1, 0)         # 일요일 새벽 = 토요일 운행
+    assert service_day_type(fri_night) == "DAY" and service_day_type(sat_0030) == "DAY"
+    assert service_day_type(sat_night) == "SAT" and service_day_type(sun_0100) == "SAT"

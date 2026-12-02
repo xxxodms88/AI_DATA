@@ -102,14 +102,23 @@ tests/test_core.py       # python -m pytest -q
 - 거리: 직선거리 × 1.3 추정.
 - 심야버스: 첫차·막차·배차간격으로 운행 시각을 만들어 지하철과 같이 탐색합니다. 400m 이내 역·정류장은 걸어서 환승.
 
-실제 데이터는 `data/transit/`에 두 파일을 넣으면 됩니다. 없으면 7호선(도봉산~가산디지털단지) 샘플과 **가짜 시간표**로 동작합니다.
+지하철은 **실제 시간표(2026년 9월 1일 기준)와 실제 역 좌표**가 `data/transit/`에 들어 있습니다(1~8호선 276개 역).
+출발하는 날에 맞춰 평일·토요일·일요일·공휴일 운행표를 고릅니다. 새벽 4시 전에 출발하면 전날 운행표를 씁니다.
 
 | 파일 | 컬럼 | 출처 |
 |------|------|------|
-| `stations.csv` | line, station, seq, lat, lon | 서울교통공사 1~8호선 역사 좌표(위경도) 정보 (서울 열린데이터광장 OA-22534) |
-| `timetable.csv` | trip_id, line, station, time | 서울교통공사 역별 열차 운행 시각표에서 22시 이후 열차만 추출. time은 `HH:MM`, 자정 이후는 `00:10`이나 `24:10` 둘 다 가능 |
+| `stations.csv` | line, station, seq, lat, lon | 서울교통공사_1_8호선 역사 좌표(위경도) 정보 (data.go.kr 15099316) |
+| `timetable_DAY.csv`, `timetable_SAT.csv`, `timetable_END.csv` | trip_id, line, station, time | 서울교통공사_서울 도시철도 열차운행시각표 (data.go.kr 15098251), 21시 이후 열차만 |
 | `bus_routes.csv` | route, seq, stop_id, stop_name, lat, lon | 서울 열린데이터광장 '서울시 버스 노선 정보 조회'(OA-1095) xlsx에서 변환 (아래 명령) |
 | `bus_schedule.csv` | route, first, last, headway_min | N버스 노선별 첫차·막차·배차간격 (서울버스 앱·버스정보 사이트에서 확인해 입력) |
+
+시간표가 바뀌면 두 파일을 다시 받아 변환합니다 (키 필요 없음).
+
+```bash
+python -m src.timetable 열차운행시각표.csv 역사좌표.csv
+```
+
+9호선과 코레일 구간(1호선 일부 등)은 좌표 파일에 없어서 빠집니다.
 
 심야버스 노선 변환:
 
