@@ -34,7 +34,8 @@ BUSY = "#B97F00"         # 붐빔
 PACKED = "#B8322A"       # 매우 붐빔
 LED = "#F2A900"          # 막차 전광판 글자 전용
 LINE_COLORS = {"1호선": "#0052A4", "2호선": "#00A84D", "3호선": "#EF7C1C", "4호선": "#00A5DE",
-               "5호선": "#996CAC", "6호선": "#CD7C2F", "7호선": BAND, "8호선": "#E6186C"}
+               "5호선": "#996CAC", "6호선": "#CD7C2F", "7호선": BAND, "8호선": "#E6186C",
+               "신분당선": "#D4003B"}
 CONGESTION_SCALE = [[0, "#F4F5F1"], [0.4, EASY], [0.75, BUSY], [1, PACKED]]
 EASE = "cubic-bezier(0.22, 1, 0.36, 1)"
 KST = ZoneInfo("Asia/Seoul")
@@ -218,6 +219,14 @@ def congestion_strip(profile, target_hour: int | None = None, best_hour: int | N
 <span><i style="background:{BUSY}"></i>붐빔</span><span><i style="background:{PACKED}"></i>매우 붐빔</span></div>
 </div>
 """, unsafe_allow_html=True)
+
+
+@st.cache_resource(show_spinner="시각표 불러오는 중…")
+def get_route_network(day: str):
+    """지하철 시각표 네트워크 (역에서 역까지·역 실시간 화면이 같이 씀)."""
+    from src.transit import Network, load_transfer_times, load_transit
+    stations, timetable, state = load_transit(include_bus=False, day=day)
+    return Network(stations, timetable, load_transfer_times()), state
 
 
 @st.cache_data(show_spinner=False)

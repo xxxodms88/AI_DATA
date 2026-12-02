@@ -1,6 +1,10 @@
 """프로젝트 공통 설정: 대상 역, 학사일정, 비교 연도."""
 from datetime import date
 
+# 서비스 이름·소개 (메인 화면, 브라우저 탭)
+SERVICE_NAME = "덜붐"
+SERVICE_TAGLINE = "서울 지하철을 덜 붐비게, 제때 타는 법"
+
 TARGET_STATION = "숭실대입구"
 TARGET_LINE = "7호선"
 

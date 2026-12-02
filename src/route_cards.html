@@ -1,0 +1,116 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<style>
+/* 역에서 역까지: 열차 카드 (DESIGN.md 4장 '역에서 역까지'). 값은 src/route_view.py가 넣는다. */
+@font-face { font-family: Paperlogy; src: url(/app/static/fonts/Paperlogy-400-ks.woff2) format("woff2"); font-weight: 400; font-display: swap; }
+@font-face { font-family: Paperlogy; src: url(/app/static/fonts/Paperlogy-500-ks.woff2) format("woff2"); font-weight: 500; font-display: swap; }
+@font-face { font-family: Paperlogy; src: url(/app/static/fonts/Paperlogy-600-ks.woff2) format("woff2"); font-weight: 600; font-display: swap; }
+:root { --navy: #1F2A44; --sec: #4A5468; --card: #fff; --hair: rgba(31,42,68,.08); --olive: #747F00;
+        --ease: cubic-bezier(0.22, 1, 0.36, 1); }
+* { box-sizing: border-box; }
+html, body { margin: 0; padding: 0; background: transparent; }
+body { color: var(--navy); font: 400 16px/1.5 Paperlogy, sans-serif; font-variant-numeric: tabular-nums;
+       -webkit-text-size-adjust: 100%; }
+button { font: inherit; color: inherit; }
+:focus-visible { outline: 3px solid var(--olive); outline-offset: 2px; }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0,0,0,0); white-space: nowrap; }
+
+.label { font-size: 14px; color: var(--sec); margin: 0 0 4px; }
+.chips { display: flex; gap: 8px; overflow-x: auto; scroll-snap-type: x proximity; padding: 12px 2px 12px;
+         scrollbar-width: none; }
+.chips::-webkit-scrollbar { display: none; }
+.chip { flex: none; scroll-snap-align: start; width: 104px; min-height: 76px; border: 1px solid var(--hair);
+        background: var(--card); border-radius: 12px; padding: 10px 10px 8px; text-align: left; cursor: pointer;
+        position: relative; transition: transform 160ms var(--ease); }
+.chip:active { transform: scale(.97); }
+.chip[aria-pressed="true"] { border: 2px solid var(--navy); padding: 9px 9px 7px; }
+.chip .ct { font-size: 18px; font-weight: 600; display: block; line-height: 1.3; }
+.chip .ca { font-size: 13px; color: var(--sec); display: block; }
+.chip .bars { display: flex; gap: 3px; margin-top: 8px; height: 6px; }
+.chip .bars i { flex: 1; border-radius: 2px; background: #C9CDD3; }
+.chip .tag { position: absolute; top: -10px; right: 8px; background: var(--navy); color: #fff; font-size: 11px;
+             font-weight: 600; padding: 1px 6px; border-radius: 4px; }
+.tip { background: #F4F5EF; border-radius: 8px; padding: 10px 12px; font-size: 15px; margin: 0 0 12px; }
+.tip b { font-weight: 600; }
+.tip:empty { display: none; }
+
+.card { background: var(--card); border: 1px solid var(--hair); border-radius: 12px; padding: 20px 20px 8px; }
+.big { font-size: clamp(26px, 7.2vw, 34px); font-weight: 600; letter-spacing: -.02em; line-height: 1.2; margin: 0 0 4px; }
+.meta { color: var(--sec); margin: 0 0 16px; }
+.swap { transition: opacity 180ms var(--ease), transform 180ms var(--ease); }
+.swap.out { opacity: 0; transform: translateY(4px); }
+
+.tl { list-style: none; margin: 0; padding: 0; }
+.tl li { display: grid; grid-template-columns: 52px 20px 1fr; column-gap: 8px; }
+.tl .t { font-weight: 600; line-height: 24px; }
+.tl .rail { position: relative; }
+.tl .rail::before { content: ""; position: absolute; left: 7px; top: 24px; bottom: 0; width: 6px; border-radius: 3px;
+                    background: var(--c); }
+.tl li.walk .rail::before { background: none; width: 0; left: 9px; border-left: 2px dashed #A7ADB8; }
+.tl li.end .rail::before { display: none; }
+.tl .dot { position: absolute; left: 2px; top: 6px; width: 16px; height: 16px; border-radius: 50%; background: #fff;
+           border: 4px solid var(--c); }
+.tl .body { padding: 0 0 20px; }
+.tl .what { font-weight: 600; line-height: 24px; }
+.tl .sub { color: var(--sec); font-size: 14px; margin-top: 2px; }
+.badge { display: inline-block; border: 2px solid var(--c); border-radius: 4px; padding: 0 6px; font-size: 13px;
+         font-weight: 600; margin-right: 6px; vertical-align: 1px; line-height: 1.4; }
+.crowd { display: flex; align-items: center; gap: 6px; font-size: 14px; margin-top: 6px; }
+.crowd i { flex: none; width: 12px; height: 12px; border-radius: 2px; }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+</style>
+</head>
+<body>
+<p class="label" id="chipsLabel">탈 열차 고르기 (색 막대: 타는 노선마다 가장 붐빌 때)</p>
+<div class="chips" id="chips" role="group" aria-labelledby="chipsLabel"></div>
+<div class="tip" id="tip"></div>
+<div class="swap" id="detail" aria-live="polite"></div>
+
+<script>
+const DATA = __DATA__;
+const T = DATA.trains;
+const esc = s => String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+function crowd(c) {
+  return c ? `<div class="crowd"><i style="background:${c.color}" aria-hidden="true"></i>${esc(c.text)}</div>` : "";
+}
+function timeline(t) {
+  const li = t.legs.map(l => l.kind === "ride"
+    ? `<li style="--c:${l.color}"><span class="t">${l.board}</span><span class="rail"><span class="dot"></span></span>
+        <div class="body"><div class="what"><span class="badge">${esc(l.line)}</span>${esc(l.from)}에서 타기</div>
+        <div class="sub">${esc(l.toward)} 방면 · ${l.nstops}개 역 · ${l.ride_min}분</div>${crowd(l.crowd_board)}${crowd(l.crowd_worst)}</div></li>`
+      + (l.last ? `<li class="end" style="--c:${l.color}"><span class="t">${l.alight}</span><span class="rail"><span class="dot"></span></span>
+        <div class="body"><div class="what">${esc(l.to)} 도착</div></div></li>` : "")
+    : `<li class="walk" style="--c:#A7ADB8"><span class="t">${l.start}</span><span class="rail"><span class="dot"></span></span>
+        <div class="body"><div class="what">${esc(l.what)}</div><div class="sub">걸어서 약 ${l.min}분 · ${l.m.toLocaleString()}m</div></div></li>`).join("");
+  return `<div class="card"><p class="big">${t.board} 타면 ${t.arrive} 도착</p>
+    <p class="meta">${esc(t.meta)}</p><ol class="tl" aria-label="가는 순서">${li}</ol></div>`;
+}
+
+const chips = document.getElementById("chips");
+chips.innerHTML = T.map((t, i) => `<button class="chip" aria-pressed="${i === 0}" data-i="${i}" aria-label="${esc(t.aria)}">
+  ${i === DATA.calm ? '<span class="tag">덜 붐빔</span>' : ""}
+  <span class="ct">${t.board}</span><span class="ca">${t.arrive} 도착</span>
+  <span class="bars" aria-hidden="true">${t.bars.map(c => `<i style="background:${c}"></i>`).join("")}</span></button>`).join("");
+
+function pick(i, focus) {
+  chips.querySelectorAll(".chip").forEach(c => c.setAttribute("aria-pressed", +c.dataset.i === i));
+  document.getElementById("tip").innerHTML = T[i].tip;
+  const el = document.getElementById("detail"), html = timeline(T[i]);
+  if (reduce || !focus) { el.innerHTML = html; return; }
+  el.classList.add("out");
+  setTimeout(() => { el.innerHTML = html; el.classList.remove("out"); }, 150);
+}
+chips.addEventListener("click", e => { const b = e.target.closest(".chip"); if (b) pick(+b.dataset.i, true); });
+chips.addEventListener("keydown", e => {   // 좌우 화살표로 열차 넘기기
+  const b = e.target.closest(".chip"); if (!b || !["ArrowLeft", "ArrowRight"].includes(e.key)) return;
+  const n = chips.children[+b.dataset.i + (e.key === "ArrowRight" ? 1 : -1)];
+  if (n) { n.focus(); n.scrollIntoView({ block: "nearest", inline: "nearest" }); pick(+n.dataset.i, true); e.preventDefault(); }
+});
+pick(0, false);
+</script>
+</body>
+</html>

@@ -187,6 +187,12 @@ def fetch_schedule(key: str, routes_csv: Path = TRANSIT_DIR / "bus_routes.csv",
     import urllib.parse
     import urllib.request
 
+    import urllib.error
+
+    # Encoding 키(%2B, %3D 같은 글자가 든 키)를 넣었으면 Decoding 키로 바꾼다. 아래에서 한 번 더 인코딩하기 때문.
+    if "%" in key:
+        key = urllib.parse.unquote(key)
+    key = key.strip()
     opener = opener or (lambda url: urllib.request.urlopen(url, timeout=20).read())
     r = pd.read_csv(routes_csv, dtype=str)
     if "route_id" not in r:
@@ -194,13 +200,39 @@ def fetch_schedule(key: str, routes_csv: Path = TRANSIT_DIR / "bus_routes.csv",
     rows = []
     for route, rid in r.drop_duplicates("route")[["route", "route_id"]].itertuples(index=False):
         url = API_URL + "?" + urllib.parse.urlencode({"serviceKey": key, "busRouteId": rid, "resultType": "json"})
-        info = parse_route_info(json.loads(opener(url)))
+        try:
+            body = opener(url)
+        except urllib.error.HTTPError as e:
+            if e.code in (401, 403):
+                try:
+                    server = json.loads(e.read().decode("utf-8")).get("message", "")
+                except Exception:  # noqa: BLE001 — 안내문만 덜 자세해질 뿐
+                    server = ""
+                raise SystemExit(
+                    f"인증키가 거부되었습니다 (HTTP {e.code}){': ' + server if server else ''}. 확인할 것:\n"
+                    "  1) 공공데이터포털에서 '서울특별시_노선정보조회 서비스'(15000193)를 활용신청했는지 (다른 API 키는 안 됨)\n"
+                    "  2) 승인 직후·재발급 직후에는 키가 퍼지기까지 1~2시간 걸릴 수 있음 → 잠시 뒤 다시 실행\n"
+                    "  3) .streamlit/secrets.toml에 따옴표 안 공백 없이 키만 들어 있는지") from None
+            raise
+        info = parse_route_info(json.loads(body))
         rows.append({"route": route, **info})
         print(f"  {route}: 첫차 {info['first']}, 막차 {info['last']}, 배차 {info['headway_min']}분")
     df = pd.DataFrame(rows)
     df.to_csv(out, index=False, encoding="utf-8-sig")
     print(f"저장 완료: {out} ({len(df)}개 노선)")
     return df
+
+
+SECRETS = Path(__file__).resolve().parent.parent / ".streamlit" / "secrets.toml"
+
+
+def secret_key(path: Path = SECRETS) -> str | None:
+    """.streamlit/secrets.toml의 DATA_GO_KR_SERVICE_KEY (저장소에 올라가지 않는 파일)."""
+    if not path.exists():
+        return None
+    import tomllib
+    with open(path, "rb") as f:
+        return (tomllib.load(f).get("DATA_GO_KR_SERVICE_KEY") or "").strip() or None
 
 
 def main():
@@ -211,7 +243,7 @@ def main():
     c.add_argument("--routes", nargs="+", help="예: N13 N16 N61 (비우면 --night)")
     c.add_argument("--night", action="store_true", help="N으로 시작하는 심야버스 노선 전부")
     s = sub.add_parser("schedule", help="API로 첫차·막차·배차간격 받기 → bus_schedule.csv")
-    s.add_argument("--key", help="공공데이터포털 인증키(Decoding). 비우면 환경변수 DATA_GO_KR_SERVICE_KEY")
+    s.add_argument("--key", help="공공데이터포털 인증키(Decoding). 비우면 환경변수 DATA_GO_KR_SERVICE_KEY, 그다음 .streamlit/secrets.toml")
     args = ap.parse_args()
     if args.cmd == "convert":
         if not args.routes and not args.night:
@@ -219,9 +251,10 @@ def main():
         convert(args.csv, args.routes, night_only=args.night)
     else:
         import os
-        key = args.key or os.environ.get("DATA_GO_KR_SERVICE_KEY")
+        key = args.key or os.environ.get("DATA_GO_KR_SERVICE_KEY") or secret_key()
         if not key:
-            ap.error("인증키가 없습니다. --key 또는 환경변수 DATA_GO_KR_SERVICE_KEY")
+            ap.error("인증키가 없습니다. .streamlit/secrets.toml에 DATA_GO_KR_SERVICE_KEY = \"키\" 를 넣거나 "
+                     "환경변수 DATA_GO_KR_SERVICE_KEY를 설정하세요")
         fetch_schedule(key)
 
 

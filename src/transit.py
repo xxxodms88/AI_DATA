@@ -154,7 +154,10 @@ def load_transfer_times() -> dict:
         return {}
     x = pd.read_csv(p)
     # 계산값은 보행속도 1.2m/s 기준이라, 계단·대기를 생각해 1분을 더한다
-    return {(r.line, r.station, r.to_line): r.seconds / 60 + 1 for r in x.itertuples()}
+    out = {(r.line, r.station, r.to_line): r.seconds / 60 + 1 for r in x.itertuples()}
+    for (a, n, b), m in list(out.items()):  # 반대 방향이 없으면 같은 값으로 (예: 신분당선 → 2호선)
+        out.setdefault((b, n, a), m)
+    return out
 
 
 def _walk_min(km: float) -> float:

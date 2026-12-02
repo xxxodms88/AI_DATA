@@ -390,3 +390,158 @@ def test_convert_congestion_and_transfers(tmp_path):
                   "환승거리": [276, 171], "환승소요시간": ["03:50", "02:23"]}).to_csv(x, index=False)
     t = convert_transfers(x)
     assert list(t["seconds"]) == [230, 143] and t["station"].iloc[1] == "총신대입구" and t["to_line"].iloc[0] == "7호선"
+
+
+# ---------------- 열차 카드 (역에서 역까지 시안 A) ----------------
+from src.route_view import calmest, payload, render  # noqa: E402
+
+
+def _fake_result(board, arrive, pcts):
+    path = [(f"역{i}", board + i, p) for i, p in enumerate(pcts)] + [("끝", arrive, None)]
+    ride = {"kind": "ride", "line": "2호선", "from": "가나", "to": "끝", "toward": "끝", "board": board,
+            "alight": arrive, "stops": len(pcts), "pct_board": pcts[0], "worst": max(path[:-1], key=lambda x: x[2]),
+            "path": path, "km": 5.0}
+    return {"board": board, "arrive": arrive, "legs": [ride], "transfers": 0, "minutes": arrive - board,
+            "wait": 0, "fare": 1550}
+
+
+def test_calmest_train_and_tip():
+    rs = [_fake_result(480, 500, [70, 133]), _fake_result(485, 505, [60, 125]), _fake_result(490, 510, [50, 95])]
+    assert calmest(rs) == 2
+    p = payload(rs)
+    assert "08:10" in p["trains"][0]["tip"] and "133% → <b>95%</b>" in p["trains"][0]["tip"]
+    assert p["trains"][2]["tip"].startswith("이 열차가 가장 덜 붐벼요")
+    # 차이가 10%p 미만이면 '덜 붐빔' 표시를 하지 않는다
+    assert calmest([_fake_result(480, 500, [70, 100]), _fake_result(485, 505, [60, 95])]) is None
+    # 혼잡도 정보가 없으면 회색 막대, 표시 없음
+    none = payload([_fake_result(480, 500, [None])])
+    assert none["calm"] is None and none["trains"][0]["bars"] == ["#C9CDD3"]
+
+
+def test_render_escapes_script_end():
+    rs = [_fake_result(480, 500, [70])]
+    rs[0]["legs"][0]["from"] = "</script><b>"
+    html = render(rs)
+    assert "</script><b>" not in html and "__DATA__" not in html
+
+
+def test_bus_secret_key_from_toml(tmp_path):
+    from src.bus import secret_key
+    p = tmp_path / "secrets.toml"
+    assert secret_key(p) is None
+    p.write_text('DATA_GO_KR_SERVICE_KEY = "  abc+/=  "\n', encoding="utf-8")
+    assert secret_key(p) == "abc+/="
+    p.write_text('DATA_GO_KR_SERVICE_KEY = ""\n', encoding="utf-8")
+    assert secret_key(p) is None
+
+
+# ---------------- 신분당선 (국가철도공단 운행정보) ----------------
+from src.kric import convert as kric_convert, merge_into  # noqa: E402
+from src.timetable import line_name  # noqa: E402
+
+
+def test_kric_packed_rows_and_midnight(tmp_path):
+    raw = pd.DataFrame({
+        "열차번호": ["B1", "B2", "B3"], "노선명": ["신분당선", "신분당선", "다른선"],
+        "요일구분": ["평일", "공휴일", "평일"],
+        "운행구간정거장": ["D19-광교+D12-정자+D07-강남", "D07-강남+D08-양재", "X1-가+X2-나"],
+        "정거장도착시각": ["D19-23:50+D12-00:05+D07-00:20", "D07-10:00+D08-10:02", "X1-10:00+X2-10:05"],
+        "정가장출발시각": ["D19-23:51+D12-00:06+D07-", "D07-10:00+D08-", "X1-10:00+X2-"],
+    })
+    tt = kric_convert(raw, "신분당선")
+    b1 = tt[tt["trip_id"].str.contains("B1")]
+    assert list(b1["t"]) == [23 * 60 + 51, 1440 + 6, 1440 + 20]   # 자정 넘으면 1440+, 종착역은 도착시각
+    assert b1["trip_id"].iloc[0] == "신분당선-DAY-B1-UP" and set(tt["day"]) == {"DAY", "END"}
+    coords = pd.DataFrame({"line": "신분당선", "station": ["광교", "정자", "강남", "양재"],
+                           "lat": [37.30, 37.36, 37.49, 37.48], "lon": [127.04, 127.10, 127.02, 127.03]})
+    pd.DataFrame({"trip_id": ["x"], "line": ["2호선"], "station": ["강남"], "time": ["10:00:00"]}).to_csv(
+        tmp_path / "timetable_DAY.csv.gz", index=False, compression="gzip")
+    merge_into(tt, coords, "신분당선", tmp_path)
+    merge_into(tt, coords, "신분당선", tmp_path)                     # 두 번 돌려도 중복 없음
+    day = pd.read_csv(tmp_path / "timetable_DAY.csv.gz")
+    assert (day["line"] == "2호선").sum() == 1 and (day["line"] == "신분당선").sum() == 3
+    assert day[day["line"] == "신분당선"]["time"].iloc[-1] == "24:20:00"
+
+
+def test_line_name_keeps_named_lines():
+    assert line_name("7") == "7호선" and line_name("2호선") == "2호선"
+    assert line_name("신분당선") == "신분당선" and line_name("GTX-A") == "GTX-A"
+
+
+def test_fetch_schedule_accepts_encoding_key_and_explains_401(tmp_path):
+    import urllib.error
+    import urllib.parse
+    routes = tmp_path / "bus_routes.csv"
+    pd.DataFrame({"route": ["N64"], "route_id": ["1"], "seq": [1], "stop_id": ["1"], "stop_name": ["가"],
+                  "lat": [37.5], "lon": [126.9]}).to_csv(routes, index=False)
+    seen = []
+    payload = {"msgHeader": {"headerCd": "0"}, "msgBody": {"itemList": [
+        {"busRouteNm": "N64", "firstBusTm": "20261202233000", "lastBusTm": "20261203034000", "term": "35"}]}}
+    fetch_schedule("ab%2Bc%3D%3D", routes, tmp_path / "out.csv",
+                   opener=lambda url: seen.append(url) or _json.dumps(payload).encode())
+    q = urllib.parse.parse_qs(urllib.parse.urlparse(seen[0]).query)
+    assert q["serviceKey"] == ["ab+c=="]                     # Encoding 키를 넣어도 한 번만 인코딩된다
+
+    def deny(url):
+        raise urllib.error.HTTPError(url, 401, "Unauthorized", {}, None)
+    import pytest
+    with pytest.raises(SystemExit, match="15000193"):
+        fetch_schedule("abc", routes, tmp_path / "out2.csv", opener=deny)
+
+
+# ---------------- 역 실시간 (실시간 위치 + 시각표) ----------------
+from datetime import datetime as _dt  # noqa: E402
+
+from src.realtime import fetch_positions, line_order, parse_positions, station_board  # noqa: E402
+
+
+def _live_net():
+    st = pd.DataFrame({"line": ["7호선"] * 4, "station": ["가가", "나나", "다다", "라라"], "seq": [1, 2, 3, 4],
+                       "lat": [37.50, 37.51, 37.52, 37.53], "lon": [126.90, 126.91, 126.92, 126.93]})
+    rows = [("7-DAY-7001-DOWN", "7호선", s, parse_time("12:00") + 3 * i) for i, s in enumerate(["가가", "나나", "다다", "라라"])]
+    rows += [("7-DAY-7003-DOWN", "7호선", s, parse_time("12:10") + 3 * i) for i, s in enumerate(["가가", "나나", "다다", "라라"])]
+    return Network(st, pd.DataFrame(rows, columns=["trip_id", "line", "station", "time"]))
+
+
+def test_live_position_shifts_eta_by_delay():
+    net = _live_net()
+    data = {"realtimePositionList": [{"trainNo": "7001", "statnNm": "나나", "trainSttus": "2", "updnLine": "1",
+                                      "statnTnm": "라라", "recptnDt": "2026-12-03 12:05:00", "lstcarAt": "1"}]}
+    live = parse_positions(data, "7호선")
+    assert live[0]["dir"] == "DOWN" and live[0]["status"] == "출발"
+    board = station_board(net, "7호선", "다다", parse_time("12:05"), live, received_now=_dt(2026, 12, 3, 12, 5, 20))
+    a, b = board["라라"]
+    # 7001: 시각표상 나나 12:03 출발인데 12:05에 출발 → 2분 늦음, 다다 도착 12:06 → 12:08
+    assert a.train_no == "7001" and a.live and round(a.delay) == 2 and fmt_time(a.eta) == "12:08"
+    assert a.last_train and a.age_s == 20 and "나나 출발" in a.where
+    # 실시간이 없는 7003은 시각표 그대로
+    assert b.train_no == "7003" and not b.live and fmt_time(b.eta) == "12:16"
+    assert line_order(net, "7호선") == ["가가", "나나", "다다", "라라"]
+
+
+def test_fetch_positions_failure_means_schedule_only():
+    def boom(url):
+        raise OSError("blocked")
+    assert fetch_positions("7호선", "sample", opener=boom) == []
+    seen = []   # 체험 키는 5대까지만 요청
+    fetch_positions("7호선", "sample", opener=lambda u: seen.append(u) or b'{"realtimePositionList": []}')
+    assert "/sample/json/realtimePosition/0/5/" in seen[0]
+
+
+# ---------------- 처음 화면 노선도 ----------------
+from src.linemap import branches_of, line_map_html, main_line, transfers_of  # noqa: E402
+
+
+def test_line_map_snake_links_and_branch():
+    st = pd.DataFrame({"line": ["2호선"] * 6 + ["7호선"], "station": ["가가", "나나", "다다", "라라", "지지", "선선", "다다"],
+                       "seq": range(7), "lat": [37.5 + i / 100 for i in range(7)], "lon": [127.0] * 7})
+    rows = [("2-DAY-1-IN", "2호선", s, 600 + i) for i, s in enumerate(["가가", "나나", "다다", "라라"])]
+    rows += [("2-DAY-2-OUT", "2호선", s, 700 + i) for i, s in enumerate(["선선", "지지", "나나"])]     # 지선: 나나에서 갈라짐
+    rows += [("7-DAY-3-UP", "7호선", s, 800 + i) for i, s in enumerate(["다다"])]
+    net = Network(st, pd.DataFrame(rows, columns=["trip_id", "line", "station", "time"]))
+    main = main_line(net, "2호선")
+    assert main == ["가가", "나나", "다다", "라라"]
+    assert branches_of(net, "2호선", main) == [["나나", "지지", "선선"]]       # 갈림 역이 앞에
+    html = line_map_html("2호선", main, branches_of(net, "2호선", main), transfers_of(net), me="다다")
+    assert "station=%EB%8B%A4%EB%8B%A4" in html and 'class="stn xfer me"' in html   # 다다: 7호선 환승 + 고른 역
+    assert html.count('class="row"') == 2 + 1 and "지선" in html                  # 본선 4역 = 2줄, 지선 1줄

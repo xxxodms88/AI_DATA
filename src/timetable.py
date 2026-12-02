@@ -149,6 +149,13 @@ def convert_congestion(path) -> pd.DataFrame:
     return out.sort_values(["day", "line", "code", "direction", "slot"])
 
 
+def line_name(v) -> str:
+    """'7' / '7호선' -> '7호선', '신분당선' -> '신분당선' (숫자 없는 노선은 이름 그대로)"""
+    v = str(v).strip()
+    digits = "".join(ch for ch in v if ch.isdigit())
+    return f"{int(digits)}호선" if digits and ("호선" in v or v.isdigit()) else v
+
+
 def convert_transfers(path) -> pd.DataFrame:
     """환승역별 환승거리·소요시간 ('03:50' = 3분 50초)."""
     x = _read(path)
@@ -162,9 +169,9 @@ def convert_transfers(path) -> pd.DataFrame:
 
     name = x["환승역명"].map(normalize_station).map(lambda n: STATION_ALIAS.get(n, n))
     return pd.DataFrame({
-        "line": x["호선"].astype(str).str.extract(r"(\d+)")[0] + "호선",
+        "line": x["호선"].map(line_name),
         "station": name,
-        "to_line": x["환승노선"].astype(str).str.extract(r"(\d+)")[0] + "호선",
+        "to_line": x["환승노선"].map(line_name),
         "seconds": x["환승소요시간"].map(secs),
         "meters": pd.to_numeric(x["환승거리"], errors="coerce"),
     }).dropna(subset=["seconds"])
