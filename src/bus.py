@@ -204,8 +204,12 @@ def fetch_schedule(key: str, routes_csv: Path = TRANSIT_DIR / "bus_routes.csv",
             body = opener(url)
         except urllib.error.HTTPError as e:
             if e.code in (401, 403):
+                try:
+                    server = json.loads(e.read().decode("utf-8")).get("message", "")
+                except Exception:  # noqa: BLE001 — 안내문만 덜 자세해질 뿐
+                    server = ""
                 raise SystemExit(
-                    f"인증키가 거부되었습니다 (HTTP {e.code}). 확인할 것:\n"
+                    f"인증키가 거부되었습니다 (HTTP {e.code}){': ' + server if server else ''}. 확인할 것:\n"
                     "  1) 공공데이터포털에서 '서울특별시_노선정보조회 서비스'(15000193)를 활용신청했는지 (다른 API 키는 안 됨)\n"
                     "  2) 승인 직후·재발급 직후에는 키가 퍼지기까지 1~2시간 걸릴 수 있음 → 잠시 뒤 다시 실행\n"
                     "  3) .streamlit/secrets.toml에 따옴표 안 공백 없이 키만 들어 있는지") from None
