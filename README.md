@@ -9,8 +9,6 @@ pip install -r requirements.txt
 streamlit run app.py
 ```
 
-브라우저에서 http://localhost:8501 이 열립니다.
-`data/processed/subway_clean.csv`가 없으면 **샘플(가짜) 데이터**로 실행됩니다. 실제 분석에 쓰면 안 됩니다.
 
 ## 화면 구성과 디자인
 
@@ -140,20 +138,6 @@ python -m src.bus convert 서울시버스노선별정류소정보.xlsx --night
 
 숭실대입구역 바로 앞(24m)에 서는 N버스는 **N64**입니다.
 
-## 팀에서 꼭 고쳐야 할 것
-
-- [x] `src/config.py`의 `SEMESTERS`: 숭실대 공식 학사일정(2025·2026)으로 넣었습니다.
-- [ ] `src/config.py`의 `COMPARE_STATIONS`: 비교 대상 역 목록과 예상 유형을 확정해 주세요.
-- [x] 실제 2025년 CSV가 `preprocess.py`로 문제없이 읽히는 것을 확인했습니다.
-- [ ] 숭실대입구역 근처를 지나는 실제 N버스 노선을 골라 `bus_routes.csv`, `bus_schedule.csv`를 만들어 주세요.
-- [ ] 택시·지하철·심야버스 요금(`src/config.py`)이 최신인지 확인해 주세요. 택시 기본요금 인상 논의가 있습니다.
-- [ ] `clustering.name_cluster()`의 자동 유형 이름 규칙이 실제 데이터에서도 상식적인지 검토해 주세요.
-
-## 배포 (Streamlit Community Cloud)
-
-1. 이 저장소를 GitHub에 push합니다.
-2. https://share.streamlit.io 에서 저장소를 선택하고 Main file에 `app.py`를 지정합니다.
-3. 실제 데이터로 배포하려면 정제된 `subway_clean.csv`(비교 대상 역만, 용량 작음)를 `.gitignore` 예외로 커밋하세요.
 
 ## 한계
 
