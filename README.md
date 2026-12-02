@@ -134,8 +134,8 @@ python -m src.kric 전체_도시철도운행정보.xlsx --line 신분당선 --co
 같은 파일에 9호선·우이신설선·신림선 등도 있어서, 역 좌표만 구하면 같은 방법으로 넣을 수 있습니다.
 
 **심야버스:** N버스 18개 노선의 정류장·좌표(서울시버스노선별정류소정보 2026-11-02, 열린데이터광장 OA-1095)는
-`data/transit/bus_routes.csv`에 들어 있습니다. 첫차·막차·배차간격은 파일로 공개되지 않아서 아직 비어 있고,
-그동안 앱은 지하철만 계산합니다. 둘 중 하나로 `data/transit/bus_schedule.csv`를 만들면 바로 반영됩니다.
+`data/transit/bus_routes.csv`에, 첫차·막차·배차간격(서울특별시_노선정보조회 API, 2026-12-03 수집)은
+`data/transit/bus_schedule.csv`에 들어 있습니다. 다시 받을 때는 둘 중 하나로 `bus_schedule.csv`를 새로 만듭니다.
 
 1. API (권장): 공공데이터포털에서 **서울특별시_노선정보조회 서비스**(data.go.kr 15000193) 활용신청 → 일반 인증키(Decoding)를 받습니다.
    내 컴퓨터에서 `.streamlit/secrets.toml.example`을 복사해 `.streamlit/secrets.toml`로 저장하고, `DATA_GO_KR_SERVICE_KEY = "발급받은키"`를 채운 뒤
