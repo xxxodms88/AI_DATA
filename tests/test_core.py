@@ -190,7 +190,8 @@ def test_convert_bus_csv(tmp_path):
                  ).to_csv(src, index=False, encoding="cp949")
     out = convert(str(src), ["N61"], tmp_path)
     df = pd.read_csv(out)
-    assert list(df["stop_name"]) == ["가", "나"] and (tmp_path / "bus_schedule.csv").exists()
+    assert list(df["stop_name"]) == ["가", "나"]
+    assert (tmp_path / "bus_schedule_template.csv").exists() and not (tmp_path / "bus_schedule.csv").exists()
 
 
 def test_convert_bus_xlsx(tmp_path):
@@ -309,3 +310,34 @@ def test_service_day_type_counts_after_midnight_as_previous_day():
     sun_0100 = dt.datetime(2026, 12, 6, 1, 0)         # 일요일 새벽 = 토요일 운행
     assert service_day_type(fri_night) == "DAY" and service_day_type(sat_0030) == "DAY"
     assert service_day_type(sat_night) == "SAT" and service_day_type(sun_0100) == "SAT"
+
+
+
+# ---------------- 심야버스 첫차·막차 (API 응답 처리) ----------------
+import json as _json  # noqa: E402
+
+from src.bus import fetch_schedule, parse_route_info  # noqa: E402
+
+
+def test_parse_route_info_and_fetch(tmp_path):
+    payload = {"msgHeader": {"headerCd": "0"}, "msgBody": {"itemList": [
+        {"busRouteNm": "N64", "firstBusTm": "20261202233000", "lastBusTm": "20261203034000", "term": "35"}]}}
+    assert parse_route_info(payload) == {"first": "23:30", "last": "03:40", "headway_min": 35}
+    routes = tmp_path / "bus_routes.csv"
+    pd.DataFrame({"route": ["N64", "N64"], "route_id": ["100100999"] * 2, "seq": [1, 2], "stop_id": ["1", "2"],
+                  "stop_name": ["가", "나"], "lat": [37.5, 37.51], "lon": [126.9, 126.91]}).to_csv(routes, index=False)
+    seen = []
+    df = fetch_schedule("TESTKEY", routes, tmp_path / "bus_schedule.csv",
+                        opener=lambda url: (seen.append(url), _json.dumps(payload).encode())[1])
+    assert "busRouteId=100100999" in seen[0] and list(df["route"]) == ["N64"]
+    import pytest
+    with pytest.raises(ValueError):
+        parse_route_info({"msgHeader": {"headerMsg": "SERVICE KEY IS NOT REGISTERED"}, "msgBody": {}})
+
+
+def test_bus_schedule_last_after_4am_wraps():
+    routes = pd.DataFrame([("N1", 0, "1", "가", 37.50, 127.0), ("N1", 1, "2", "나", 37.51, 127.0)],
+                          columns=["route", "seq", "stop_id", "stop_name", "lat", "lon"])
+    sch = pd.DataFrame([{"route": "N1", "first": "23:30", "last": "04:30", "headway_min": 60}])
+    _, tt = build_timetable(routes, sch)
+    assert tt["trip_id"].nunique() == 6          # 23:30, 00:30, ..., 04:30
