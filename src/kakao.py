@@ -76,13 +76,20 @@ def route(origin: tuple[float, float], dest: tuple[float, float], key: str, when
             _fail(f"길찾기 결과 {r.get('result_code')} {r.get('result_msg', '')}")
             continue
         s = r["summary"]
+        ref = when if p != "/v1/directions" else (now or datetime.now())
         out = {"km": s["distance"] / 1000, "min": s["duration"] / 60,
                "kakao_fare": int((s.get("fare") or {}).get("taxi") or 0) or None,
+               "ref_minute": _service_minute(ref),     # 카카오 예상 요금이 몇 시 기준인지
                "source": "카카오 (출발 시각 기준)" if p != "/v1/directions" else "카카오 (지금 교통 기준)"}
         break
     if out is not None:          # 성공만 저장 (실패는 다음에 다시 시도)
         _CACHE[ck] = out
     return out
+
+
+def _service_minute(t: datetime) -> float:
+    m = t.hour * 60 + t.minute
+    return m + 1440 if m < 240 else m
 
 
 def _fail(msg: str):

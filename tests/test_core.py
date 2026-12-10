@@ -631,7 +631,8 @@ def test_taxi_time_fare_and_kakao_route():
     when = kakao.departure_for(parse_time("00:30"), now)
     assert when == _dt2(2026, 12, 11, 0, 30)                         # 지금 이후 가장 가까운 00:30
     r = kakao.route((37.4963, 126.9536), (37.6678, 127.0615), "KEY", when=when, now=now, opener=ok)
-    assert r == {"km": 27.85, "min": 38.0, "kakao_fare": 34700, "source": "카카오 (출발 시각 기준)"}
+    assert r == {"km": 27.85, "min": 38.0, "kakao_fare": 34700, "ref_minute": parse_time("00:30"),
+                 "source": "카카오 (출발 시각 기준)"}
     assert "/v1/future/directions" in seen[0][0] and "departure_time=202612110030" in seen[0][0]
     assert seen[0][1] == "KakaoAK KEY" and "origin=126.9536,37.4963&" in seen[0][0]   # 경도,위도 순서
 
@@ -681,3 +682,14 @@ def test_plan_keeps_refining_until_best_uses_road():
 
     fail = plan(net, "A", dest, parse_time("24:05"), road=lambda o, d, m: None, refine_top=1)
     assert fail.attrs["road_stats"]["ok"] == 0 and fail.attrs["road_stats"]["fail"] >= 1
+
+
+def test_road_fare_follows_kakao_and_adjusts_surcharge():
+    from src.night_route import road_fare
+    g = {"km": 23.8, "min": 35.0, "kakao_fare": 29300}
+    same = road_fare(dict(g, ref_minute=parse_time("22:30")), parse_time("03:02"), False)
+    assert same == 29300                                           # 같은 20% 할증 시간대면 카카오 값 그대로
+    up = road_fare(dict(g, ref_minute=parse_time("14:00")), parse_time("00:30"), False)
+    assert up > 29300 * 1.3                                        # 낮 기준 값을 40% 할증 시간으로 올린다
+    assert road_fare({"km": 23.8, "min": 35.0, "kakao_fare": None, "ref_minute": None},
+                     parse_time("00:30"), False) == taxi_fare(23.8, parse_time("00:30"), False, 35.0)
