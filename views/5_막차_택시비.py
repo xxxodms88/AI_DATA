@@ -173,9 +173,13 @@ with answer:
                    if pd.notna(best["카카오 예상"]) and best["카카오 예상"] else "")
             src = f"택시 {best['택시 거리(km)']}km는 {best['_road']} 실제 도로 거리예요{ref}."
         else:
-            src = ("택시 거리는 직선거리로 어림한 값이에요. 카카오 길찾기 키(KAKAO_REST_KEY)를 넣으면 실제 도로 거리로 계산해요."
-                   if not KAKAO_KEY else "카카오 길찾기 응답을 받지 못해 택시 거리를 직선거리로 어림했어요"
-                   + (f" (카카오: {st.session_state['kakao_error']})." if st.session_state.get("kakao_error") else "."))
+            stats = df.attrs.get("road_stats") or {}
+            if not KAKAO_KEY:
+                src = "택시 거리는 직선거리로 어림한 값이에요. 카카오 길찾기 키(KAKAO_REST_KEY)를 넣으면 실제 도로 거리로 계산해요."
+            else:
+                why = st.session_state.get("kakao_error") or "이유 없음"
+                src = (f"카카오 길찾기 응답을 받지 못해 택시 거리를 직선거리로 어림했어요 "
+                       f"(성공 {stats.get('ok', 0)}건, 실패 {stats.get('fail', 0)}건, 카카오: {why}).")
         st.markdown(f'<p class="night-note">{html.escape(src)}</p>', unsafe_allow_html=True)
 
     notes = []

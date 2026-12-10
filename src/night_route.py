@@ -108,28 +108,57 @@ def plan(net: Network, origin: str, dest: tuple[float, float], depart: float,
     direct = df[df["_direct"]]
     if not direct.empty:
         limit = float(direct["소요(분)"].min()) + MAX_EXTRA_MIN
+        stats = df.attrs.get("road_stats")
         df = df[df["_direct"] | (df["소요(분)"] <= limit)]
-    return df.sort_values(["_score", "총 요금", "_end"]).reset_index(drop=True)
+        if stats is not None:
+            df.attrs["road_stats"] = stats
+    stats = df.attrs.get("road_stats")
+    df = df.sort_values(["_score", "총 요금", "_end"]).reset_index(drop=True)
+    if stats is not None:
+        df.attrs["road_stats"] = stats
+    return df
 
 
-def _refine(df, net, dest, depart, outside_seoul, time_value, road, top):
-    """직선거리로 고른 상위 후보와 '바로 택시'의 택시 구간을 실제 도로 거리·시간으로 다시 계산."""
-    df = df.sort_values(["_score", "총 요금"]).reset_index(drop=True)
-    pick = set(df[df["마지막 이동"] == "택시"].head(top).index) | set(df[df["_direct"]].index)
-    for i in pick:
+def _refine(df, net, dest, depart, outside_seoul, time_value, road, top, max_calls: int = 20):
+    """직선거리로 고른 상위 후보와 '바로 택시'의 택시 구간을 실제 도로 거리·시간으로 다시 계산.
+
+    다시 계산하면 요금이 바뀌어 순서가 달라지므로, 1등이 실제 도로로 계산된 후보가 될 때까지
+    1등을 이어서 다시 계산한다 (호출은 max_calls번까지).
+    """
+    stats = {"ok": 0, "fail": 0}
+    tried: set = set()
+
+    def redo(i):
         r = df.loc[i]
+        tried.add(i)
         if r["마지막 이동"] != "택시":
-            continue
+            return
         board = float(r["_taxi_board"])
         got = road(net.coords[r["_node"]], dest, board)
         if not got:
-            continue
+            stats["fail"] += 1
+            return
+        stats["ok"] += 1
         fare_t = taxi_fare(got["km"], board, outside_seoul, got["min"])
         end = board + got["min"]
         total = int(r["대중교통 요금"]) + fare_t
         df.loc[i, ["택시 거리(km)", "택시 요금", "총 요금", "도착 예상", "소요(분)", "_end", "_score", "_road",
                    "카카오 예상"]] = [round(got["km"], 1), fare_t, total, fmt_time(end), int(round(end - depart)),
                                      end, total + time_value * (end - depart), got["source"], got.get("kakao_fare")]
+
+    df = df.sort_values(["_score", "총 요금"]).reset_index(drop=True)
+    first = list(df[df["마지막 이동"] == "택시"].head(top).index) + list(df[df["_direct"]].index)
+    for i in dict.fromkeys(first):
+        if len(tried) >= max_calls:
+            break
+        redo(i)
+    while len(tried) < max_calls:
+        order = df.sort_values(["_score", "총 요금"]).index
+        nxt = next((i for i in order[:3] if i not in tried and df.loc[i, "마지막 이동"] == "택시"), None)
+        if nxt is None:
+            break
+        redo(nxt)
+    df.attrs["road_stats"] = stats
     return df
 
 

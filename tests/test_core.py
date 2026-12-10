@@ -664,3 +664,20 @@ def test_plan_uses_road_distance_when_given():
     assert (taxi_rows["카카오 예상"] == 9999).all()
     assert got[got["_direct"]]["_road"].iloc[0].startswith("카카오")                 # 바로 택시도 다시 계산
     assert set(est["_road"]) <= {"추정 (직선거리×1.3)", ""}
+
+
+def test_plan_keeps_refining_until_best_uses_road():
+    net = _tiny_network()
+    dest = (37.60, 127.00)
+    calls = []
+
+    def road(o, d, m):                          # 실제 도로가 직선 추정보다 훨씬 길다고 해 보자
+        calls.append(o)
+        return {"km": 40.0, "min": 70.0, "kakao_fare": None, "source": "카카오 (출발 시각 기준)"}
+    got = plan(net, "A", dest, parse_time("24:05"), road=road, refine_top=1)
+    best = got.iloc[0]
+    assert best["마지막 이동"] != "택시" or best["_road"].startswith("카카오")   # 1등은 반드시 실제 도로 기준
+    assert got.attrs["road_stats"]["ok"] == len(calls) >= 2
+
+    fail = plan(net, "A", dest, parse_time("24:05"), road=lambda o, d, m: None, refine_top=1)
+    assert fail.attrs["road_stats"]["ok"] == 0 and fail.attrs["road_stats"]["fail"] >= 1
