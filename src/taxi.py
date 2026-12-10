@@ -4,8 +4,8 @@ from __future__ import annotations
 import math
 
 from src.config import (ROAD_FACTOR, SUBWAY_BASE_FARE, SUBWAY_BASE_KM, SUBWAY_EXTRA, TAXI_BASE_KM,
-                        TAXI_FARE_DAY, TAXI_FARE_NIGHT20, TAXI_FARE_NIGHT40,
-                        TAXI_OUTSIDE_SURCHARGE, TAXI_UNIT_M)
+                        TAXI_FARE_DAY, TAXI_FARE_NIGHT20, TAXI_FARE_NIGHT40, TAXI_OUTSIDE_SURCHARGE,
+                        TAXI_SLOW_KMH, TAXI_SPEED_KMH, TAXI_STOP_SHARE, TAXI_TIME_UNIT_S, TAXI_UNIT_M)
 
 
 def haversine_km(lat1, lon1, lat2, lon2) -> float:
@@ -31,14 +31,33 @@ def fare_table(minute_of_day: float) -> tuple[int, int, str]:
     return (*TAXI_FARE_DAY, "일반")
 
 
-def taxi_fare(km: float, board_minute: float, outside_seoul: bool = False) -> int:
-    """서울 중형택시 예상 요금 (시간요금·교통상황은 반영하지 않음)."""
+def slow_minutes(km: float, minutes: float | None, board_minute: float) -> float:
+    """시간요금이 붙는 시간(분): 15.72km/h보다 느리게 간 시간.
+
+    소요 시간을 알면(길찾기) '그 거리를 15.72km/h로 갔을 때보다 더 걸린 시간'을 쓰되,
+    신호 대기처럼 평균 속도에 안 드러나는 정지 시간(TAXI_STOP_SHARE)보다는 적지 않게 잡는다.
+    """
+    share = TAXI_STOP_SHARE.get(fare_table(board_minute)[2], 0.15)
+    if minutes is None:
+        minutes = km / TAXI_SPEED_KMH * 60
+    return max(minutes - km / TAXI_SLOW_KMH * 60, minutes * share, 0.0)
+
+
+def taxi_fare(km: float, board_minute: float, outside_seoul: bool = False, minutes: float | None = None) -> int:
+    """서울 중형택시 예상 요금: 기본 + 거리요금 + 시간요금(느리게 간 시간), 심야·시계외 할증.
+
+    minutes: 택시 소요 시간(분). 길찾기 결과가 있으면 넣고, 없으면 평균 속도로 추정한다.
+    """
     base, unit, _ = fare_table(board_minute)
     extra_m = max(0.0, km * 1000 - TAXI_BASE_KM * 1000)
-    fare = base + math.ceil(extra_m / TAXI_UNIT_M) * unit
+    dist_units = math.ceil(extra_m / TAXI_UNIT_M)
+    # 기본요금 구간(1.6km)에 해당하는 시간은 빼고, 30초가 다 찰 때마다 한 번씩
+    beyond = max(0.0, km - TAXI_BASE_KM) / km if km > 0 else 0.0
+    time_units = math.floor(slow_minutes(km, minutes, board_minute) * beyond * 60 / TAXI_TIME_UNIT_S)
+    fare = base + (dist_units + time_units) * unit
     if outside_seoul:  # 시계외 할증은 주간 요금 기준으로 더해짐 (심야와 합쳐 최대 60%)
         day_base, day_unit = TAXI_FARE_DAY
-        fare += (day_base + math.ceil(extra_m / TAXI_UNIT_M) * day_unit) * TAXI_OUTSIDE_SURCHARGE
+        fare += (day_base + (dist_units + time_units) * day_unit) * TAXI_OUTSIDE_SURCHARGE
     return int(round(fare, -2))  # 십원 단위에서 반올림
 
 

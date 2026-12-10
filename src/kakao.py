@@ -1,0 +1,76 @@
+"""카카오모빌리티 길찾기 API — 택시 구간의 실제 도로 거리·소요 시간 (막차 화면)
+
+키: 카카오디벨로퍼스 → 앱 → 플랫폼 키 → REST API 키
+    .streamlit/secrets.toml 의 KAKAO_REST_KEY (또는 환경변수 KAKAO_REST_KEY)
+API: https://apis-navi.kakaomobility.com/v1/directions            (지금 출발)
+     https://apis-navi.kakaomobility.com/v1/future/directions     (정한 시각에 출발, departure_time=YYYYMMDDHHMM)
+응답의 summary.distance(m), summary.duration(초), summary.fare.taxi(원)를 쓴다.
+키가 없거나 호출이 실패하면 None을 돌려주고, 화면은 직선거리 추정으로 계산한다.
+"""
+from __future__ import annotations
+
+import json
+import os
+import urllib.parse
+import urllib.request
+from datetime import datetime, timedelta
+
+HOST = "https://apis-navi.kakaomobility.com"
+_CACHE: dict = {}
+
+
+def api_key() -> str | None:
+    key = os.environ.get("KAKAO_REST_KEY", "").strip()
+    if not key:
+        try:
+            import streamlit as st
+            key = str(st.secrets.get("KAKAO_REST_KEY", "")).strip()
+        except Exception:  # noqa: BLE001 — secrets.toml이 없을 때
+            key = ""
+    return key or None
+
+
+def departure_for(board_minute: float, now: datetime) -> datetime:
+    """시각표 분(자정 넘으면 1440+)을 '지금 이후 가장 가까운 그 시각'으로."""
+    m = int(round(board_minute)) % 1440
+    when = now.replace(hour=m // 60, minute=m % 60, second=0, microsecond=0)
+    if when < now - timedelta(minutes=5):
+        when += timedelta(days=1)
+    return when
+
+
+def route(origin: tuple[float, float], dest: tuple[float, float], key: str, when: datetime | None = None,
+          now: datetime | None = None, opener=None, timeout: float = 6) -> dict | None:
+    """(위도, 경도) → (위도, 경도) 자동차 길찾기. {km, min, kakao_fare, source} 또는 None."""
+    o = (round(origin[0], 4), round(origin[1], 4))
+    d = (round(dest[0], 4), round(dest[1], 4))
+    future = when is not None and now is not None and when - now > timedelta(minutes=10)
+    ck = (o, d, when.strftime("%Y%m%d%H") + str(when.minute // 10) if future else "now")
+    if ck in _CACHE:
+        return _CACHE[ck]
+    params = {"origin": f"{o[1]},{o[0]}", "destination": f"{d[1]},{d[0]}", "summary": "true"}
+    path = "/v1/directions"
+    if future:
+        path = "/v1/future/directions"
+        params["departure_time"] = when.strftime("%Y%m%d%H%M")
+    opener = opener or (lambda req: urllib.request.urlopen(req, timeout=timeout).read())
+    out = None
+    for p in ([path, "/v1/directions"] if future else [path]):   # 미래 길찾기가 안 되면 지금 기준으로
+        q = dict(params)
+        if p == "/v1/directions":
+            q.pop("departure_time", None)
+        req = urllib.request.Request(f"{HOST}{p}?{urllib.parse.urlencode(q)}",
+                                     headers={"Authorization": f"KakaoAK {key}"})
+        try:
+            r = json.loads(opener(req))["routes"][0]
+        except Exception:  # noqa: BLE001 — 네트워크·키·형식 오류는 '추정'으로
+            continue
+        if r.get("result_code") != 0:
+            continue
+        s = r["summary"]
+        out = {"km": s["distance"] / 1000, "min": s["duration"] / 60,
+               "kakao_fare": int((s.get("fare") or {}).get("taxi") or 0) or None,
+               "source": "카카오 (출발 시각 기준)" if p != "/v1/directions" else "카카오 (지금 교통 기준)"}
+        break
+    _CACHE[ck] = out
+    return out

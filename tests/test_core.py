@@ -609,3 +609,55 @@ def test_plan_drops_options_much_slower_than_direct_taxi(monkeypatch):
     monkeypatch.setattr(night_route, "MAX_EXTRA_MIN", 0)          # 허용 시간을 0분으로 줄이면
     cut = plan(net, "A", dest, parse_time("24:05"))
     assert (cut["소요(분)"] <= direct).all()                      # 그런 방법은 빠진다
+
+
+# ---------------- 택시: 시간요금 · 카카오 길찾기 ----------------
+from datetime import datetime as _dt2  # noqa: E402
+
+from src import kakao  # noqa: E402
+
+
+def test_taxi_time_fare_and_kakao_route():
+    # 같은 거리라도 오래 걸리면(정체) 시간요금이 붙어 더 비싸다
+    assert taxi_fare(10, parse_time("14:00"), minutes=60) > taxi_fare(10, parse_time("14:00"), minutes=20)
+    kakao._CACHE.clear()
+    seen = []
+
+    def ok(req):
+        seen.append((req.full_url, req.get_header("Authorization")))
+        return _json.dumps({"routes": [{"result_code": 0, "summary": {
+            "distance": 27850, "duration": 2280, "fare": {"taxi": 34700, "toll": 0}}}]}).encode()
+    now = _dt2(2026, 12, 10, 14, 0)
+    when = kakao.departure_for(parse_time("00:30"), now)
+    assert when == _dt2(2026, 12, 11, 0, 30)                         # 지금 이후 가장 가까운 00:30
+    r = kakao.route((37.4963, 126.9536), (37.6678, 127.0615), "KEY", when=when, now=now, opener=ok)
+    assert r == {"km": 27.85, "min": 38.0, "kakao_fare": 34700, "source": "카카오 (출발 시각 기준)"}
+    assert "/v1/future/directions" in seen[0][0] and "departure_time=202612110030" in seen[0][0]
+    assert seen[0][1] == "KakaoAK KEY" and "origin=126.9536%2C37.4963" in seen[0][0]   # 경도,위도 순서
+
+    kakao._CACHE.clear()
+    calls = []
+
+    def future_fails(req):
+        calls.append(req.full_url)
+        if "/future/" in req.full_url:
+            raise OSError("not allowed")
+        return ok(req)
+    r2 = kakao.route((37.4963, 126.9536), (37.6678, 127.0615), "KEY", when=when, now=now, opener=future_fails)
+    assert r2["source"] == "카카오 (지금 교통 기준)" and len(calls) == 2              # 미래 길찾기 실패 → 지금 기준
+
+    kakao._CACHE.clear()
+    assert kakao.route((37.5, 127.0), (37.6, 127.1), "BAD", opener=lambda req: (_ for _ in ()).throw(OSError())) is None
+
+
+def test_plan_uses_road_distance_when_given():
+    net = _tiny_network()
+    dest = (37.60, 127.00)
+    est = plan(net, "A", dest, parse_time("24:05"))
+    road = lambda o, d, m: {"km": 3.0, "min": 9.0, "kakao_fare": 9999, "source": "카카오 (출발 시각 기준)"}
+    got = plan(net, "A", dest, parse_time("24:05"), road=road)
+    taxi_rows = got[got["_road"] == "카카오 (출발 시각 기준)"]
+    assert not taxi_rows.empty and (taxi_rows["택시 거리(km)"] == 3.0).all()
+    assert (taxi_rows["카카오 예상"] == 9999).all()
+    assert got[got["_direct"]]["_road"].iloc[0].startswith("카카오")                 # 바로 택시도 다시 계산
+    assert set(est["_road"]) <= {"추정 (직선거리×1.3)", ""}

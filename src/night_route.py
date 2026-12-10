@@ -37,11 +37,13 @@ def _ride_info(net: Network, legs: list[dict]) -> tuple[float, list, str, list]:
 
 
 def plan(net: Network, origin: str, dest: tuple[float, float], depart: float,
-         outside_seoul: bool = False, time_value: float = 0.0) -> pd.DataFrame:
+         outside_seoul: bool = False, time_value: float = 0.0, road=None, refine_top: int = 6) -> pd.DataFrame:
     """후보 경로표. 첫 행이 추천 경로.
 
     time_value: 1분을 몇 원으로 칠지. 0이면 순수하게 가장 싼 경로,
                 크게 할수록 조금 비싸도 빨리 도착하는 경로를 고른다.
+    road: (출발 위경도, 도착 위경도, 택시 탈 시각) -> {km, min, kakao_fare, source} | None.
+          주면 직선거리로 추린 상위 refine_top개와 '바로 택시'를 실제 도로 거리·시간으로 다시 계산한다.
     """
     arr, prev = net.earliest_arrivals(origin, depart)
     best: dict = {}  # 같은 이름(환승역의 여러 호선)은 가장 빨리 도착한 노드만
@@ -67,8 +69,9 @@ def plan(net: Network, origin: str, dest: tuple[float, float], depart: float,
         else:
             board = t + TAXI_WAIT_MIN
             mode = "택시"
-            fare_t = taxi_fare(last_km, board, outside_seoul)
-            end = board + last_km / TAXI_SPEED_KMH * 60
+            taxi_min = last_km / TAXI_SPEED_KMH * 60
+            fare_t = taxi_fare(last_km, board, outside_seoul, taxi_min)
+            end = board + taxi_min
             surcharge = fare_table(board)[2]
         fare_s = transit_fare(ride_km, used_subway, used_bus)
         rows.append({
@@ -90,18 +93,44 @@ def plan(net: Network, origin: str, dest: tuple[float, float], depart: float,
             "_score": fare_s + fare_t + time_value * (end - depart),
             "_direct": not rides,
             "_node": node,
+            "_taxi_board": t + TAXI_WAIT_MIN if mode == "택시" else None,
+            "_road": "추정 (직선거리×1.3)" if mode == "택시" else "",
+            "카카오 예상": None,
             "_segments": segments,
             "_legs": timed,
         })
     df = pd.DataFrame(rows)
     if df.empty:
         return df
+    if road is not None:
+        df = _refine(df, net, dest, depart, outside_seoul, time_value, road, refine_top)
     # 바로 택시보다 90분 넘게 늦는 방법은 싸더라도 빼다 (예: 할증이 끝날 때까지 몇 시간 돌아가기)
     direct = df[df["_direct"]]
     if not direct.empty:
         limit = float(direct["소요(분)"].min()) + MAX_EXTRA_MIN
         df = df[df["_direct"] | (df["소요(분)"] <= limit)]
     return df.sort_values(["_score", "총 요금", "_end"]).reset_index(drop=True)
+
+
+def _refine(df, net, dest, depart, outside_seoul, time_value, road, top):
+    """직선거리로 고른 상위 후보와 '바로 택시'의 택시 구간을 실제 도로 거리·시간으로 다시 계산."""
+    df = df.sort_values(["_score", "총 요금"]).reset_index(drop=True)
+    pick = set(df[df["마지막 이동"] == "택시"].head(top).index) | set(df[df["_direct"]].index)
+    for i in pick:
+        r = df.loc[i]
+        if r["마지막 이동"] != "택시":
+            continue
+        board = float(r["_taxi_board"])
+        got = road(net.coords[r["_node"]], dest, board)
+        if not got:
+            continue
+        fare_t = taxi_fare(got["km"], board, outside_seoul, got["min"])
+        end = board + got["min"]
+        total = int(r["대중교통 요금"]) + fare_t
+        df.loc[i, ["택시 거리(km)", "택시 요금", "총 요금", "도착 예상", "소요(분)", "_end", "_score", "_road",
+                   "카카오 예상"]] = [round(got["km"], 1), fare_t, total, fmt_time(end), int(round(end - depart)),
+                                     end, total + time_value * (end - depart), got["source"], got.get("kakao_fare")]
+    return df
 
 
 def summary(df: pd.DataFrame) -> dict:

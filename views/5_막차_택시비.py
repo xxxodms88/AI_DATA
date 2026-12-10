@@ -1,11 +1,12 @@
 """막차 놓쳤을 때: 지하철·심야버스로 최대한 가까이 간 뒤 남은 거리만 택시"""
 import html
-from datetime import time
+from datetime import datetime, time
 
 import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
 
+from src import kakao
 from src.config import TARGET_STATION
 from src.night_route import plan, summary
 from src.transit import DAY_TYPES, Network, load_transfer_times, load_transit, parse_time, service_day_type
@@ -107,7 +108,23 @@ with st.expander("더 정확하게"):
 
 
 depart = parse_time(dep_time.strftime("%H:%M"))
-df = plan(net, origin, dest, depart, outside, time_value)
+KAKAO_KEY = kakao.api_key()
+
+
+@st.cache_data(ttl=600, show_spinner="카카오 길찾기로 택시 거리 확인 중…")
+def kakao_route(o: tuple, d: tuple, when_iso: str, now_iso: str):
+    return kakao.route(o, d, KAKAO_KEY, when=datetime.fromisoformat(when_iso), now=datetime.fromisoformat(now_iso))
+
+
+def road(o, d, board_minute):
+    """택시 탈 위치·시각 → 카카오 길찾기 (실제 도로 거리·소요 시간). 키가 없으면 None."""
+    base = now_kst().replace(tzinfo=None, second=0, microsecond=0)
+    when = kakao.departure_for(board_minute, base)
+    return kakao_route(tuple(round(x, 4) for x in o), tuple(round(x, 4) for x in d), when.isoformat(),
+                       base.isoformat())
+
+
+df = plan(net, origin, dest, depart, outside, time_value, road=road if KAKAO_KEY else None)
 if df.empty:
     st.error("출발역에서 갈 수 있는 경로가 없어요. 출발역이나 시각을 바꿔 보세요.")
     st.stop()
@@ -139,6 +156,15 @@ with answer:
                 "지금은 대중교통을 타도 아낄 수 없어서 바로 택시가 가장 나아요.")
     st.markdown(f'<p class="fare">{best["총 요금"]:,}원</p><p class="fare-sub">{fare_sub}</p>',
                 unsafe_allow_html=True)
+    if best["마지막 이동"] == "택시":
+        if str(best["_road"]).startswith("카카오"):
+            ref = (f" · 카카오 예상 요금 {int(best['카카오 예상']):,}원"
+                   if pd.notna(best["카카오 예상"]) and best["카카오 예상"] else "")
+            src = f"택시 {best['택시 거리(km)']}km는 {best['_road']} 실제 도로 거리예요{ref}."
+        else:
+            src = ("택시 거리는 직선거리로 어림한 값이에요. 카카오 길찾기 키(KAKAO_REST_KEY)를 넣으면 실제 도로 거리로 계산해요."
+                   if not KAKAO_KEY else "카카오 길찾기 응답을 받지 못해 택시 거리를 직선거리로 어림했어요.")
+        st.markdown(f'<p class="night-note">{html.escape(src)}</p>', unsafe_allow_html=True)
 
     notes = []
     if state["subway_sample"]:
@@ -178,15 +204,19 @@ with st.expander("지도로 보기"):
     st.plotly_chart(fig, width="stretch")
 
 with st.expander("다른 방법과 비교"):
-    cols = ["하차 위치", "경로", "첫 탑승", "대중교통 요금", "마지막 이동", "택시 요금", "총 요금", "도착 예상"]
+    cols = ["하차 위치", "경로", "첫 탑승", "대중교통 요금", "마지막 이동", "택시 거리(km)", "택시 요금", "총 요금", "도착 예상",
+            "_road"]
     show = pd.concat([df.head(6), df[df["_direct"]]]).drop_duplicates(subset="하차 위치")[cols]
-    st.dataframe(show, hide_index=True, width="stretch")
+    st.dataframe(show.rename(columns={"_road": "택시 거리 기준"}), hide_index=True, width="stretch")
 
 with st.expander("어떻게 계산하나요?"):
     st.markdown("""
 - 출발 시각 이후 시간표에 남은 지하철·심야버스만 써서 각 역·정류장에 가장 빨리 닿는 시각을 구해요.
   막차가 중간역에서 끝나거나 환승할 열차가 끊긴 경우도 반영돼요. 400m 안의 역·정류장은 걸어서 갈아탈 수 있어요.
-- 택시 요금은 서울 중형택시 요금표(밤 10시~새벽 4시 할증 포함)로 계산해요. 거리는 직선거리의 1.3배로 어림해서 실제와 다를 수 있어요.
+- 택시 요금은 서울시 중형택시 요금표대로 계산해요: 기본 1.6km 4,800원, 131m마다 100원, 15.72km/h보다 느리게 갈 때 30초마다 100원
+  (밤 10~11시·새벽 2~4시는 20%, 밤 11시~새벽 2시는 40% 할증, 시계외 20%).
+- 택시 거리·시간은 카카오 길찾기의 실제 도로 경로로 계산해요(택시 탈 시각 기준 교통). 키가 없거나 응답이 없으면 직선거리의 1.3배로 어림해요.
+  카카오 예상 요금은 참고로 같이 보여줘요.
 - 대중교통 요금은 교통카드 기준이고, 지하철·버스 환승 요금은 단순화한 추정치예요.
 - 심야버스 시각은 배차간격으로 만든 거라 실제와 몇 분 다를 수 있어요. 타기 전에 지도 앱으로 한 번 더 확인하세요.
 """)
