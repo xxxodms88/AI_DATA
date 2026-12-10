@@ -4,6 +4,7 @@
 """
 from __future__ import annotations
 
+import html
 import json
 import math
 from pathlib import Path
@@ -35,8 +36,45 @@ def _ride_peak(s) -> float | None:
     return max(vals) if vals else None
 
 
-def _legs(result: dict) -> list[dict]:
+SEAT_COLOR = {"높음": EASY, "보통": "#C9CDD3", "낮음": "#EEF0EB"}
+
+
+def _seat(plan: dict | None, leg: dict) -> dict | None:
+    """칸 띠 그리기용: 칸마다 단계, 추천 칸·문, 빨리 내리는 칸, 설명 문장."""
+    if not plan:
+        return None
+    n = plan["cars"]
+    out = {"n": n, "cells": [], "lines": [], "best": None, "exit": None}
+    if plan["board_seat"]:
+        out["lines"].append(f"탈 때 혼잡도가 {plan['board_pct']:.0f}%라 어느 칸이든 앉을 자리가 있을 가능성이 커요.")
+    lv = plan.get("levels")
+    if lv:
+        out["cells"] = [{"lv": x, "color": SEAT_COLOR[x]} for x in lv]
+    if plan.get("best") and not plan["board_seat"]:
+        b = plan["best"]
+        out["best"] = b["car"]
+        door = f"{b['car']}-{b['door']}" if b.get("door") else f"{b['car']}번째 칸"
+        why = "·".join(html.escape(label(x)) for x in plan["reason"])
+        txt = f"<b>{b['car']}번째 칸({door})</b>에 서 있으면 앉을 기회가 가장 많아요."
+        if why:
+            txt += f" {why}에서 이 칸 앞으로 많이 내려요."
+        if plan.get("stops_until"):
+            txt += f" 보통 {plan['stops_until']}정거장 안에 자리가 나요."
+        out["lines"].append(txt)
+    elif plan.get("similar") and not plan["board_seat"]:
+        out["lines"].append("이 구간은 칸마다 앉을 기회가 비슷해요.")
+    elif not lv and not plan["board_seat"]:
+        out["lines"].append("이 노선은 열차 혼잡도 자료가 없어서 칸 추천은 못 해요.")
+    ex = plan.get("exit")
+    if ex:
+        out["exit"] = ex["car"]
+        out["lines"].append(f"{html.escape(label(leg['to']))}에서 빨리 나가려면 <b>{ex['car']}-{ex['door']}</b> ({html.escape(ex['what'])}).")
+    return out if (out["cells"] or out["lines"]) else None
+
+
+def _legs(result: dict, seats=None) -> list[dict]:
     steps, out = result["legs"], []
+    rides = [s for s in steps if s["kind"] == "ride"]
     for i, s in enumerate(steps):
         if s["kind"] == "ride":
             worst = s["worst"]
@@ -50,6 +88,10 @@ def _legs(result: dict) -> list[dict]:
                 "crowd_worst": _crowd(worst[2], f"{label(worst[0])}부터") if show_worst else None,
                 "last": i == len(steps) - 1,
             })
+            if seats is not None:
+                j = rides.index(s)
+                nxt = rides[j + 1]["line"] if j + 1 < len(rides) else None
+                out[-1]["seat"] = _seat(seats.plan(s, nxt), s)
         else:
             what = (f"{label(s['from'])}에서 {s['to_line']}으로 갈아타기" if s["same_name"]
                     else f"{label(s['to'])}역({s['to_line']})까지 걷기")
@@ -67,7 +109,7 @@ def calmest(results: list[dict]) -> int | None:
     return best if peaks[0] - peaks[best] >= 10 else None
 
 
-def payload(results: list[dict]) -> dict:
+def payload(results: list[dict], seats=None) -> dict:
     calm = calmest(results)
     trains = []
     for i, r in enumerate(results):
@@ -92,13 +134,13 @@ def payload(results: list[dict]) -> dict:
             tip = (f"<b>{fmt_time(c['board'])}</b> 열차를 타면 {when}, "
                    f"가장 붐빌 때 {pk:.0f}% → <b>{peak_pct(c):.0f}%</b>로 덜 붐벼요.")
         trains.append({
-            "board": board, "arrive": arrive, "bars": bars, "tip": tip, "legs": _legs(r),
+            "board": board, "arrive": arrive, "bars": bars, "tip": tip, "legs": _legs(r, seats),
             "meta": f"{round(r['minutes'])}분 · {xfer} · {r['fare']:,}원{extra} (교통카드)",
             "aria": f"{board} 출발, {arrive} 도착" + (f", 가장 붐빌 때 {pk:.0f}%" if pk is not None else ""),
         })
     return {"trains": trains, "calm": calm}
 
 
-def render(results: list[dict]) -> str:
-    data = json.dumps(payload(results), ensure_ascii=False).replace("</", "<\\/")
+def render(results: list[dict], seats=None) -> str:
+    data = json.dumps(payload(results, seats), ensure_ascii=False).replace("</", "<\\/")
     return TEMPLATE.read_text(encoding="utf-8").replace("__DATA__", data)

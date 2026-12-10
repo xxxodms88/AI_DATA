@@ -545,3 +545,39 @@ def test_line_map_snake_links_and_branch():
     html = line_map_html("2호선", main, branches_of(net, "2호선", main), transfers_of(net), me="다다")
     assert "station=%EB%8B%A4%EB%8B%A4" in html and 'class="stn xfer me"' in html   # 다다: 7호선 환승 + 고른 역
     assert html.count('class="row"') == 2 + 1 and "지선" in html                  # 본선 4역 = 2줄, 지선 1줄
+
+
+# ---------------- 앉아 갈 칸 찾기 ----------------
+from src.carseat import CarSeat  # noqa: E402
+from src.fastexit import parse_door  # noqa: E402
+
+
+def _seat_model():
+    st = pd.DataFrame({"line": ["7호선"] * 4, "station": ["가가", "나나", "다다", "라라"], "seq": [1, 2, 3, 4],
+                       "lat": [37.50, 37.51, 37.52, 37.53], "lon": [126.90, 126.91, 126.92, 126.93]})
+    rows = [("7-DAY-1-DOWN", "7호선", s, 480 + 3 * i) for i, s in enumerate(["가가", "나나", "다다", "라라"])]
+    net = Network(st, pd.DataFrame(rows, columns=["trip_id", "line", "station", "time"]))
+    doors = pd.DataFrame([
+        {"line": "7호선", "station": "나나", "toward": "다다", "kind": "계단", "target": None, "car": 2, "door": 3},
+        {"line": "7호선", "station": "나나", "toward": "다다", "kind": "환승", "target": "2호선", "car": 7, "door": 1},
+        {"line": "7호선", "station": "라라", "toward": "마마", "kind": "계단", "target": None, "car": 6, "door": 2}])
+    hourly = pd.DataFrame([{"line": "7호선", "station": "나나", "hour": 8, "ride": 100.0, "alight": 300.0}])
+    return CarSeat(net, doors=doors, hourly=hourly)
+
+
+def test_car_weights_and_seat_plan():
+    m = _seat_model()
+    w = m.weights("7호선", "나나", "다다")
+    assert abs(w.sum() - 1) < 1e-9 and w.argmax() + 1 == 2 and w[6] > w[4]     # 계단 칸(2) > 환승 칸(7) > 나머지
+    assert (m.weights("7호선", "다다", "라라") == 1 / 8).all()                 # 정보 없는 역은 고르게
+    leg = {"line": "7호선", "to": "라라", "after": "마마",
+           "path": [("가가", 480, 90.0), ("나나", 483, 90.0), ("다다", 486, 90.0), ("라라", 489, None)]}
+    p = m.plan(leg)
+    assert p["best"] == {"car": 2, "door": 3} and p["reason"] == ["나나"] and p["levels"][1] == "높음"
+    assert p["exit"] == {"car": 6, "door": 2, "what": "계단"} and not p["board_seat"]
+    # 탈 때부터 한산하면 그렇다고 알려준다, 혼잡도 자료가 없으면 칸 추천을 하지 않는다
+    leg2 = dict(leg, path=[(n, t, 20.0 if c is not None else None) for n, t, c in leg["path"]])
+    assert m.plan(leg2)["board_seat"]
+    leg3 = dict(leg, path=[(n, t, None) for n, t, _ in leg["path"]])
+    assert m.plan(leg3)["levels"] is None
+    assert parse_door("3-2,3-3 사이") == (3, 2) and parse_door("NA-NA") is None
