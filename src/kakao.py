@@ -48,7 +48,7 @@ def route(origin: tuple[float, float], dest: tuple[float, float], key: str, when
     d = (round(dest[0], 4), round(dest[1], 4))
     future = when is not None and now is not None and when - now > timedelta(minutes=10)
     ck = (o, d, when.strftime("%Y%m%d%H") + str(when.minute // 10) if future else "now")
-    if ck in _CACHE:
+    if _CACHE.get(ck) is not None:
         return _CACHE[ck]
     params = {"origin": f"{o[1]},{o[0]}", "destination": f"{d[1]},{d[0]}", "summary": "true"}
     path = "/v1/directions"
@@ -80,7 +80,8 @@ def route(origin: tuple[float, float], dest: tuple[float, float], key: str, when
                "kakao_fare": int((s.get("fare") or {}).get("taxi") or 0) or None,
                "source": "카카오 (출발 시각 기준)" if p != "/v1/directions" else "카카오 (지금 교통 기준)"}
         break
-    _CACHE[ck] = out
+    if out is not None:          # 성공만 저장 (실패는 다음에 다시 시도)
+        _CACHE[ck] = out
     return out
 
 
