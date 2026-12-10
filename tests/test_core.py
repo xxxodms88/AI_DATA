@@ -581,3 +581,31 @@ def test_car_weights_and_seat_plan():
     leg3 = dict(leg, path=[(n, t, None) for n, t, _ in leg["path"]])
     assert m.plan(leg3)["levels"] is None
     assert parse_door("3-2,3-3 사이") == (3, 2) and parse_door("NA-NA") is None
+
+
+# ---------------- 막차: 왕복 심야버스 회차지 · 너무 오래 걸리는 방법 빼기 ----------------
+from src.bus import build_timetable, turnaround_index  # noqa: E402
+
+
+def test_round_trip_bus_is_split_at_turnaround():
+    pts = [(37.50, 127.00), (37.52, 127.00), (37.54, 127.00), (37.52, 127.0005), (37.5001, 127.0)]
+    assert turnaround_index(pts) == 2
+    assert turnaround_index(pts[:3]) is None                     # 한 방향 노선은 나누지 않는다
+    routes = pd.DataFrame({"route": "N99", "seq": range(1, 6), "stop_id": ["a", "b", "c", "d", "e"],
+                           "stop_name": list("가나다라마"), "lat": [p[0] for p in pts], "lon": [p[1] for p in pts]})
+    _, tt = build_timetable(routes, pd.DataFrame({"route": ["N99"], "first": ["23:30"], "last": ["23:30"],
+                                                   "headway_min": [30]}))
+    trips = tt.groupby("trip_id")["station"].apply(list).to_dict()
+    assert trips == {"N99_0_a": ["a", "b", "c"], "N99_0_b": ["c", "d", "e"]}   # 회차지(c)를 지나 계속 탈 수 없음
+
+
+def test_plan_drops_options_much_slower_than_direct_taxi(monkeypatch):
+    from src import night_route
+    net = _tiny_network()
+    dest = (37.60, 127.00)
+    full = plan(net, "A", dest, parse_time("24:05"))
+    direct = full[full["_direct"]]["소요(분)"].min()
+    assert (full["소요(분)"] > direct).any()                       # 바로 택시보다 오래 걸리는 방법이 있는데
+    monkeypatch.setattr(night_route, "MAX_EXTRA_MIN", 0)          # 허용 시간을 0분으로 줄이면
+    cut = plan(net, "A", dest, parse_time("24:05"))
+    assert (cut["소요(분)"] <= direct).all()                      # 그런 방법은 빠진다

@@ -40,6 +40,14 @@ def _hhmm(s) -> float:
     return parse_time(s)
 
 
+def turnaround_index(pts: list, loop_km: float = 1.5) -> int | None:
+    """기점과 종점이 가까운(왕복) 노선이면 기점에서 가장 먼 정류장의 순번, 아니면 None."""
+    if len(pts) < 3 or haversine_km(*pts[0], *pts[-1]) > loop_km:
+        return None
+    far = max(range(len(pts)), key=lambda i: haversine_km(*pts[0], *pts[i]))
+    return far if 0 < far < len(pts) - 1 else None
+
+
 def build_timetable(routes: pd.DataFrame, schedule: pd.DataFrame,
                     mode: str = "심야버스") -> tuple[pd.DataFrame, pd.DataFrame]:
     """노선·배차 정보 -> (stations, timetable) (transit.Network 형식)"""
@@ -60,13 +68,19 @@ def build_timetable(routes: pd.DataFrame, schedule: pd.DataFrame,
         for a, b in zip(pts, pts[1:]):
             km = haversine_km(*a, *b) * ROAD_FACTOR_BUS
             run.append(run[-1] + km / BUS_SPEED_KMH * 60 + BUS_DWELL_MIN)
+        # 왕복 노선(기점으로 돌아오는 노선)은 회차지(기점에서 가장 먼 정류장)에서 나눈다.
+        # 나누지 않으면 회차지를 지나 반대 방향으로 계속 타는 비현실적인 경로가 나온다.
+        cut = turnaround_index(pts)
+        parts = [(0, cut), (cut, len(pts) - 1)] if cut else [(0, len(pts) - 1)]
+        stops = list(r["stop_id"])
         t, last, k = _hhmm(sch.first), _hhmm(sch.last), 0
         if last < t:  # 예: 첫차 23:30, 막차 04:20 → 막차는 다음 날
             last += 1440
         while t <= last + 1e-6:
-            trip = f"{sch.route}_{k}"
-            for stop, dt in zip(r["stop_id"], run):
-                rows.append({"trip_id": trip, "line": sch.route, "station": stop, "time": round(t + dt, 1)})
+            for p, (i0, i1) in enumerate(parts):
+                trip = f"{sch.route}_{k}" + (f"_{'ab'[p]}" if cut else "")
+                for stop, dt in zip(stops[i0:i1 + 1], run[i0:i1 + 1]):
+                    rows.append({"trip_id": trip, "line": sch.route, "station": stop, "time": round(t + dt, 1)})
             t += float(sch.headway_min)
             k += 1
     return stations, pd.DataFrame(rows, columns=["trip_id", "line", "station", "time"])

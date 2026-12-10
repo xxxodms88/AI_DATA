@@ -10,6 +10,8 @@ import math
 
 import pandas as pd
 
+MAX_EXTRA_MIN = 90  # 바로 택시보다 이만큼 넘게 늦으면 추천하지 않는다
+
 from src.config import TAXI_SPEED_KMH, TAXI_WAIT_MIN, WALK_KM, WALK_SPEED_KMH
 from src.taxi import fare_table, haversine_km, road_km, taxi_fare, transit_fare
 from src.transit import Network, fmt_time
@@ -94,6 +96,11 @@ def plan(net: Network, origin: str, dest: tuple[float, float], depart: float,
     df = pd.DataFrame(rows)
     if df.empty:
         return df
+    # 바로 택시보다 90분 넘게 늦는 방법은 싸더라도 빼다 (예: 할증이 끝날 때까지 몇 시간 돌아가기)
+    direct = df[df["_direct"]]
+    if not direct.empty:
+        limit = float(direct["소요(분)"].min()) + MAX_EXTRA_MIN
+        df = df[df["_direct"] | (df["소요(분)"] <= limit)]
     return df.sort_values(["_score", "총 요금", "_end"]).reset_index(drop=True)
 
 
