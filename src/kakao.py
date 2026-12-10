@@ -11,12 +11,14 @@ from __future__ import annotations
 
 import json
 import os
+import urllib.error
 import urllib.parse
 import urllib.request
 from datetime import datetime, timedelta
 
 HOST = "https://apis-navi.kakaomobility.com"
 _CACHE: dict = {}
+last_error: str | None = None   # 마지막 실패 이유 (화면 안내용, 키는 담지 않음)
 
 
 def api_key() -> str | None:
@@ -59,13 +61,19 @@ def route(origin: tuple[float, float], dest: tuple[float, float], key: str, when
         q = dict(params)
         if p == "/v1/directions":
             q.pop("departure_time", None)
-        req = urllib.request.Request(f"{HOST}{p}?{urllib.parse.urlencode(q)}",
+        # 좌표의 쉼표는 그대로 보낸다 (%2C로 바꾸면 카카오가 좌표를 못 읽는다)
+        req = urllib.request.Request(f"{HOST}{p}?{urllib.parse.urlencode(q, safe=',')}",
                                      headers={"Authorization": f"KakaoAK {key}"})
         try:
             r = json.loads(opener(req))["routes"][0]
-        except Exception:  # noqa: BLE001 — 네트워크·키·형식 오류는 '추정'으로
+        except urllib.error.HTTPError as e:
+            _fail(f"HTTP {e.code} {_body(e)}")
+            continue
+        except Exception as e:  # noqa: BLE001 — 네트워크·형식 오류는 '추정'으로
+            _fail(type(e).__name__)
             continue
         if r.get("result_code") != 0:
+            _fail(f"길찾기 결과 {r.get('result_code')} {r.get('result_msg', '')}")
             continue
         s = r["summary"]
         out = {"km": s["distance"] / 1000, "min": s["duration"] / 60,
@@ -74,3 +82,16 @@ def route(origin: tuple[float, float], dest: tuple[float, float], key: str, when
         break
     _CACHE[ck] = out
     return out
+
+
+def _fail(msg: str):
+    global last_error
+    last_error = msg[:160]
+
+
+def _body(e) -> str:
+    try:
+        d = json.loads(e.read().decode("utf-8"))
+        return str(d.get("msg") or d.get("message") or d.get("code") or "")[:120]
+    except Exception:  # noqa: BLE001
+        return ""

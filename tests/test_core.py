@@ -633,7 +633,7 @@ def test_taxi_time_fare_and_kakao_route():
     r = kakao.route((37.4963, 126.9536), (37.6678, 127.0615), "KEY", when=when, now=now, opener=ok)
     assert r == {"km": 27.85, "min": 38.0, "kakao_fare": 34700, "source": "카카오 (출발 시각 기준)"}
     assert "/v1/future/directions" in seen[0][0] and "departure_time=202612110030" in seen[0][0]
-    assert seen[0][1] == "KakaoAK KEY" and "origin=126.9536%2C37.4963" in seen[0][0]   # 경도,위도 순서
+    assert seen[0][1] == "KakaoAK KEY" and "origin=126.9536,37.4963&" in seen[0][0]   # 경도,위도 순서
 
     kakao._CACHE.clear()
     calls = []
@@ -648,6 +648,9 @@ def test_taxi_time_fare_and_kakao_route():
 
     kakao._CACHE.clear()
     assert kakao.route((37.5, 127.0), (37.6, 127.1), "BAD", opener=lambda req: (_ for _ in ()).throw(OSError())) is None
+    kakao._CACHE.clear()
+    bad = lambda req: _json.dumps({"routes": [{"result_code": 104, "result_msg": "출발지와 도착지가 5 m 이내"}]}).encode()
+    assert kakao.route((37.5, 127.0), (37.6, 127.1), "KEY", opener=bad) is None and "104" in kakao.last_error
 
 
 def test_plan_uses_road_distance_when_given():

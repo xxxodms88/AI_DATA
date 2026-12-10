@@ -112,8 +112,19 @@ KAKAO_KEY = kakao.api_key()
 
 
 @st.cache_data(ttl=600, show_spinner="카카오 길찾기로 택시 거리 확인 중…")
-def kakao_route(o: tuple, d: tuple, when_iso: str, now_iso: str):
-    return kakao.route(o, d, KAKAO_KEY, when=datetime.fromisoformat(when_iso), now=datetime.fromisoformat(now_iso))
+def _kakao_ok(o: tuple, d: tuple, when_iso: str, now_iso: str):
+    r = kakao.route(o, d, KAKAO_KEY, when=datetime.fromisoformat(when_iso), now=datetime.fromisoformat(now_iso))
+    if r is None:
+        raise LookupError(kakao.last_error or "응답 없음")   # 실패는 저장하지 않는다 (다음에 다시 시도)
+    return r
+
+
+def kakao_route(o, d, when_iso, now_iso):
+    try:
+        return _kakao_ok(o, d, when_iso, now_iso)
+    except LookupError as e:
+        st.session_state["kakao_error"] = str(e)
+        return None
 
 
 def road(o, d, board_minute):
@@ -163,7 +174,8 @@ with answer:
             src = f"택시 {best['택시 거리(km)']}km는 {best['_road']} 실제 도로 거리예요{ref}."
         else:
             src = ("택시 거리는 직선거리로 어림한 값이에요. 카카오 길찾기 키(KAKAO_REST_KEY)를 넣으면 실제 도로 거리로 계산해요."
-                   if not KAKAO_KEY else "카카오 길찾기 응답을 받지 못해 택시 거리를 직선거리로 어림했어요.")
+                   if not KAKAO_KEY else "카카오 길찾기 응답을 받지 못해 택시 거리를 직선거리로 어림했어요"
+                   + (f" (카카오: {st.session_state['kakao_error']})." if st.session_state.get("kakao_error") else "."))
         st.markdown(f'<p class="night-note">{html.escape(src)}</p>', unsafe_allow_html=True)
 
     notes = []
