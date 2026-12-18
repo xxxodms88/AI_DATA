@@ -30,6 +30,13 @@ def get_network(day: str):
     return get_route_network(day)
 
 
+@st.cache_resource(show_spinner="칸별 정보 준비 중…")
+def get_seats(day: str):
+    from src.carseat import CarSeat
+    m = CarSeat(get_network(day)[0])
+    return m if m else None
+
+
 @st.cache_resource(show_spinner=False)
 def get_congestion():
     return Congestion(load_congestion())
@@ -92,7 +99,7 @@ with answer:
         except StreamlitAPIException:  # app.py 없이 이 화면만 실행했을 때
             pass
     else:
-        st.iframe(render(results), height="content")
+        st.iframe(render(results, get_seats(day)), height="content")
         if not cong:
             st.caption("열차 혼잡도 파일(data/transit/congestion.csv)이 없어서 혼잡도는 빼고 보여줘요.")
 
@@ -102,6 +109,10 @@ with st.expander("계산 방법 보기"):
 - **갈아타기:** 환승역마다 서울교통공사가 잰 환승 거리와 걷는 시간에 1분을 더했어요. 이름이 다른 역끼리는 400m 이내면 걸어서 갈아타요.
 - **혼잡도:** 서울교통공사 지하철혼잡도정보의 30분 단위 값이에요. 그 역을 그 방향으로 떠나는 열차 한 칸에 정원의 몇 %가 탔는지예요.
   34% 이하는 앉을 수 있고, 80% 이하는 서서 여유 있게, 130% 이하는 붐비고, 그 위는 매우 붐벼요.
+- **앉아 갈 칸 (추정):** 사람들은 내릴 역의 계단·환승 통로 바로 앞 칸으로 타고 내린다고 보고, 서울교통공사 빠른하차정보와
+  국토교통부 빠른 환승 정보로 역·방향마다 그 칸을 찾았어요. 중간역의 하차 인원(최근 12개월 하루 평균 ÷ 그 시간 열차 수) 중
+  앉아 있던 사람 몫이 그 칸에서 내리면, 서 있는 사람 수에 비해 자리가 얼마나 나는지 칸마다 더했어요. 일찍 나는 자리일수록 더 쳐요.
+  실제 칸별 인원은 공개되지 않아서 '확률'이 아니라 칸끼리 비교한 높음·보통·낮음으로만 보여줘요.
 - **요금:** 역 사이 직선거리를 더한 값으로 계산한 교통카드 요금이라 실제와 100~200원 다를 수 있어요.
 - **신분당선:** 국가철도공단 도시철도 운행정보(2026년 6월 기준)의 시각표예요. 열차 혼잡도 자료가 없어서 혼잡도는 나오지 않고,
   요금에는 신분당선 별도 운임이 빠져 있어요.

@@ -57,6 +57,17 @@ button { font: inherit; color: inherit; }
 .tl .sub { color: var(--sec); font-size: 14px; margin-top: 2px; }
 .badge { display: inline-block; border: 2px solid var(--c); border-radius: 4px; padding: 0 6px; font-size: 13px;
          font-weight: 600; margin-right: 6px; vertical-align: 1px; line-height: 1.4; }
+.seat { margin-top: 10px; }
+.cars { display: grid; grid-template-columns: repeat(var(--n), 1fr); gap: 3px; max-width: 320px; }
+.cars .car { height: 18px; border-radius: 3px; position: relative; box-shadow: inset 0 0 0 1px rgba(31,42,68,.14); }
+.cars .car.best { outline: 2px solid var(--navy); outline-offset: 1px; }
+.carno { display: grid; grid-template-columns: repeat(var(--n), 1fr); gap: 3px; max-width: 320px; font-size: 11px;
+         color: var(--sec); text-align: center; margin-top: 2px; }
+.carno b { color: var(--navy); font-weight: 700; }
+.carno span { line-height: 1.25; }
+.seat p { font-size: 14px; margin: 6px 0 0; line-height: 1.5; }
+.seat p b { font-weight: 600; }
+.seat .lg { font-size: 12px; color: var(--sec); margin-top: 4px; }
 .crowd { display: flex; align-items: center; gap: 6px; font-size: 14px; margin-top: 6px; }
 .crowd i { flex: none; width: 12px; height: 12px; border-radius: 2px; }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
@@ -77,11 +88,27 @@ const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
 function crowd(c) {
   return c ? `<div class="crowd"><i style="background:${c.color}" aria-hidden="true"></i>${esc(c.text)}</div>` : "";
 }
+function seat(st) {
+  if (!st) return "";
+  let strip = "";
+  if (st.cells.length) {
+    const desc = st.cells.map((c, i) => `${i + 1}번째 칸 ${c.lv}`).join(", ");
+    strip = `<div class="cars" style="--n:${st.n}" role="img" aria-label="칸별 앉을 기회: ${esc(desc)}">` +
+      st.cells.map((c, i) => `<span class="car${i + 1 === st.best ? " best" : ""}" style="background:${c.color}"></span>`).join("") +
+      `</div><div class="carno" style="--n:${st.n}" aria-hidden="true">` +
+      st.cells.map((c, i) => {
+        const tag = i + 1 === st.best && i + 1 === st.exit ? "<br><b>추천·빨리</b>" : i + 1 === st.best ? "<br><b>추천</b>"
+          : i + 1 === st.exit ? "<br>빨리 내림" : "";
+        return `<span>${i + 1}${tag}</span>`;
+      }).join("") + `</div><div class="lg">진한 칸일수록 앉을 기회가 많아요 · 1번이 진행 방향 맨 앞 칸</div>`;
+  }
+  return `<div class="seat">${strip}${st.lines.map(x => `<p>${x}</p>`).join("")}</div>`;
+}
 function timeline(t) {
   const li = t.legs.map(l => l.kind === "ride"
     ? `<li style="--c:${l.color}"><span class="t">${l.board}</span><span class="rail"><span class="dot"></span></span>
         <div class="body"><div class="what"><span class="badge">${esc(l.line)}</span>${esc(l.from)}에서 타기</div>
-        <div class="sub">${esc(l.toward)} 방면 · ${l.nstops}개 역 · ${l.ride_min}분</div>${crowd(l.crowd_board)}${crowd(l.crowd_worst)}</div></li>`
+        <div class="sub">${esc(l.toward)} 방면 · ${l.nstops}개 역 · ${l.ride_min}분</div>${crowd(l.crowd_board)}${crowd(l.crowd_worst)}${seat(l.seat)}</div></li>`
       + (l.last ? `<li class="end" style="--c:${l.color}"><span class="t">${l.alight}</span><span class="rail"><span class="dot"></span></span>
         <div class="body"><div class="what">${esc(l.to)} 도착</div></div></li>` : "")
     : `<li class="walk" style="--c:#A7ADB8"><span class="t">${l.start}</span><span class="rail"><span class="dot"></span></span>

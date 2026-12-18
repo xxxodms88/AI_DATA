@@ -545,3 +545,151 @@ def test_line_map_snake_links_and_branch():
     html = line_map_html("2호선", main, branches_of(net, "2호선", main), transfers_of(net), me="다다")
     assert "station=%EB%8B%A4%EB%8B%A4" in html and 'class="stn xfer me"' in html   # 다다: 7호선 환승 + 고른 역
     assert html.count('class="row"') == 2 + 1 and "지선" in html                  # 본선 4역 = 2줄, 지선 1줄
+
+
+# ---------------- 앉아 갈 칸 찾기 ----------------
+from src.carseat import CarSeat  # noqa: E402
+from src.fastexit import parse_door  # noqa: E402
+
+
+def _seat_model():
+    st = pd.DataFrame({"line": ["7호선"] * 4, "station": ["가가", "나나", "다다", "라라"], "seq": [1, 2, 3, 4],
+                       "lat": [37.50, 37.51, 37.52, 37.53], "lon": [126.90, 126.91, 126.92, 126.93]})
+    rows = [("7-DAY-1-DOWN", "7호선", s, 480 + 3 * i) for i, s in enumerate(["가가", "나나", "다다", "라라"])]
+    net = Network(st, pd.DataFrame(rows, columns=["trip_id", "line", "station", "time"]))
+    doors = pd.DataFrame([
+        {"line": "7호선", "station": "나나", "toward": "다다", "kind": "계단", "target": None, "car": 2, "door": 3},
+        {"line": "7호선", "station": "나나", "toward": "다다", "kind": "환승", "target": "2호선", "car": 7, "door": 1},
+        {"line": "7호선", "station": "라라", "toward": "마마", "kind": "계단", "target": None, "car": 6, "door": 2}])
+    hourly = pd.DataFrame([{"line": "7호선", "station": "나나", "hour": 8, "ride": 100.0, "alight": 300.0}])
+    return CarSeat(net, doors=doors, hourly=hourly)
+
+
+def test_car_weights_and_seat_plan():
+    m = _seat_model()
+    w = m.weights("7호선", "나나", "다다")
+    assert abs(w.sum() - 1) < 1e-9 and w.argmax() + 1 == 2 and w[6] > w[4]     # 계단 칸(2) > 환승 칸(7) > 나머지
+    assert (m.weights("7호선", "다다", "라라") == 1 / 8).all()                 # 정보 없는 역은 고르게
+    leg = {"line": "7호선", "to": "라라", "after": "마마",
+           "path": [("가가", 480, 90.0), ("나나", 483, 90.0), ("다다", 486, 90.0), ("라라", 489, None)]}
+    p = m.plan(leg)
+    assert p["best"] == {"car": 2, "door": 3} and p["reason"] == ["나나"] and p["levels"][1] == "높음"
+    assert p["exit"] == {"car": 6, "door": 2, "what": "계단"} and not p["board_seat"]
+    # 탈 때부터 한산하면 그렇다고 알려준다, 혼잡도 자료가 없으면 칸 추천을 하지 않는다
+    leg2 = dict(leg, path=[(n, t, 20.0 if c is not None else None) for n, t, c in leg["path"]])
+    assert m.plan(leg2)["board_seat"]
+    leg3 = dict(leg, path=[(n, t, None) for n, t, _ in leg["path"]])
+    assert m.plan(leg3)["levels"] is None
+    assert parse_door("3-2,3-3 사이") == (3, 2) and parse_door("NA-NA") is None
+
+
+# ---------------- 막차: 왕복 심야버스 회차지 · 너무 오래 걸리는 방법 빼기 ----------------
+from src.bus import build_timetable, turnaround_index  # noqa: E402
+
+
+def test_round_trip_bus_is_split_at_turnaround():
+    pts = [(37.50, 127.00), (37.52, 127.00), (37.54, 127.00), (37.52, 127.0005), (37.5001, 127.0)]
+    assert turnaround_index(pts) == 2
+    assert turnaround_index(pts[:3]) is None                     # 한 방향 노선은 나누지 않는다
+    routes = pd.DataFrame({"route": "N99", "seq": range(1, 6), "stop_id": ["a", "b", "c", "d", "e"],
+                           "stop_name": list("가나다라마"), "lat": [p[0] for p in pts], "lon": [p[1] for p in pts]})
+    _, tt = build_timetable(routes, pd.DataFrame({"route": ["N99"], "first": ["23:30"], "last": ["23:30"],
+                                                   "headway_min": [30]}))
+    trips = tt.groupby("trip_id")["station"].apply(list).to_dict()
+    assert trips == {"N99_0_a": ["a", "b", "c"], "N99_0_b": ["c", "d", "e"]}   # 회차지(c)를 지나 계속 탈 수 없음
+
+
+def test_plan_drops_options_much_slower_than_direct_taxi(monkeypatch):
+    from src import night_route
+    net = _tiny_network()
+    dest = (37.60, 127.00)
+    full = plan(net, "A", dest, parse_time("24:05"))
+    direct = full[full["_direct"]]["소요(분)"].min()
+    assert (full["소요(분)"] > direct).any()                       # 바로 택시보다 오래 걸리는 방법이 있는데
+    monkeypatch.setattr(night_route, "MAX_EXTRA_MIN", 0)          # 허용 시간을 0분으로 줄이면
+    cut = plan(net, "A", dest, parse_time("24:05"))
+    assert (cut["소요(분)"] <= direct).all()                      # 그런 방법은 빠진다
+
+
+# ---------------- 택시: 시간요금 · 카카오 길찾기 ----------------
+from datetime import datetime as _dt2  # noqa: E402
+
+from src import kakao  # noqa: E402
+
+
+def test_taxi_time_fare_and_kakao_route():
+    # 같은 거리라도 오래 걸리면(정체) 시간요금이 붙어 더 비싸다
+    assert taxi_fare(10, parse_time("14:00"), minutes=60) > taxi_fare(10, parse_time("14:00"), minutes=20)
+    kakao._CACHE.clear()
+    seen = []
+
+    def ok(req):
+        seen.append((req.full_url, req.get_header("Authorization")))
+        return _json.dumps({"routes": [{"result_code": 0, "summary": {
+            "distance": 27850, "duration": 2280, "fare": {"taxi": 34700, "toll": 0}}}]}).encode()
+    now = _dt2(2026, 12, 10, 14, 0)
+    when = kakao.departure_for(parse_time("00:30"), now)
+    assert when == _dt2(2026, 12, 11, 0, 30)                         # 지금 이후 가장 가까운 00:30
+    r = kakao.route((37.4963, 126.9536), (37.6678, 127.0615), "KEY", when=when, now=now, opener=ok)
+    assert r == {"km": 27.85, "min": 38.0, "kakao_fare": 34700, "ref_minute": parse_time("00:30"),
+                 "source": "카카오 (출발 시각 기준)"}
+    assert "/v1/future/directions" in seen[0][0] and "departure_time=202612110030" in seen[0][0]
+    assert seen[0][1] == "KakaoAK KEY" and "origin=126.9536,37.4963&" in seen[0][0]   # 경도,위도 순서
+
+    kakao._CACHE.clear()
+    calls = []
+
+    def future_fails(req):
+        calls.append(req.full_url)
+        if "/future/" in req.full_url:
+            raise OSError("not allowed")
+        return ok(req)
+    r2 = kakao.route((37.4963, 126.9536), (37.6678, 127.0615), "KEY", when=when, now=now, opener=future_fails)
+    assert r2["source"] == "카카오 (지금 교통 기준)" and len(calls) == 2              # 미래 길찾기 실패 → 지금 기준
+
+    kakao._CACHE.clear()
+    assert kakao.route((37.5, 127.0), (37.6, 127.1), "BAD", opener=lambda req: (_ for _ in ()).throw(OSError())) is None
+    kakao._CACHE.clear()
+    bad = lambda req: _json.dumps({"routes": [{"result_code": 104, "result_msg": "출발지와 도착지가 5 m 이내"}]}).encode()
+    assert kakao.route((37.5, 127.0), (37.6, 127.1), "KEY", opener=bad) is None and "104" in kakao.last_error
+
+
+def test_plan_uses_road_distance_when_given():
+    net = _tiny_network()
+    dest = (37.60, 127.00)
+    est = plan(net, "A", dest, parse_time("24:05"))
+    road = lambda o, d, m: {"km": 3.0, "min": 9.0, "kakao_fare": 9999, "source": "카카오 (출발 시각 기준)"}
+    got = plan(net, "A", dest, parse_time("24:05"), road=road)
+    taxi_rows = got[got["_road"] == "카카오 (출발 시각 기준)"]
+    assert not taxi_rows.empty and (taxi_rows["택시 거리(km)"] == 3.0).all()
+    assert (taxi_rows["카카오 예상"] == 9999).all()
+    assert got[got["_direct"]]["_road"].iloc[0].startswith("카카오")                 # 바로 택시도 다시 계산
+    assert set(est["_road"]) <= {"추정 (직선거리×1.3)", ""}
+
+
+def test_plan_keeps_refining_until_best_uses_road():
+    net = _tiny_network()
+    dest = (37.60, 127.00)
+    calls = []
+
+    def road(o, d, m):                          # 실제 도로가 직선 추정보다 훨씬 길다고 해 보자
+        calls.append(o)
+        return {"km": 40.0, "min": 70.0, "kakao_fare": None, "source": "카카오 (출발 시각 기준)"}
+    got = plan(net, "A", dest, parse_time("24:05"), road=road, refine_top=1)
+    best = got.iloc[0]
+    assert best["마지막 이동"] != "택시" or best["_road"].startswith("카카오")   # 1등은 반드시 실제 도로 기준
+    assert got.attrs["road_stats"]["ok"] == len(calls) >= 2
+
+    fail = plan(net, "A", dest, parse_time("24:05"), road=lambda o, d, m: None, refine_top=1)
+    assert fail.attrs["road_stats"]["ok"] == 0 and fail.attrs["road_stats"]["fail"] >= 1
+
+
+def test_road_fare_follows_kakao_and_adjusts_surcharge():
+    from src.night_route import road_fare
+    g = {"km": 23.8, "min": 35.0, "kakao_fare": 29300}
+    same = road_fare(dict(g, ref_minute=parse_time("22:30")), parse_time("03:02"), False)
+    assert same == 29300                                           # 같은 20% 할증 시간대면 카카오 값 그대로
+    up = road_fare(dict(g, ref_minute=parse_time("14:00")), parse_time("00:30"), False)
+    assert up > 29300 * 1.3                                        # 낮 기준 값을 40% 할증 시간으로 올린다
+    assert road_fare({"km": 23.8, "min": 35.0, "kakao_fare": None, "ref_minute": None},
+                     parse_time("00:30"), False) == taxi_fare(23.8, parse_time("00:30"), False, 35.0)

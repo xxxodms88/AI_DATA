@@ -100,6 +100,7 @@ def _leg_details(net: Network, cong: Congestion, day: str, legs: list[dict]) -> 
                 "pct_board": along[0][2] if along else None,
                 # 지나는 역마다 (역, 시각, 그 역을 떠날 때 혼잡도). 내리는 역은 혼잡도 없음
                 "path": along + [(net.names[ride[-1][0]], ride[-1][1], None)],
+                "after": net.names[stops[m + 1][0]] if m + 1 < len(stops) else None,   # 내린 역 다음 역 (방향)
                 "worst": worst, "km": km,
             })
         else:

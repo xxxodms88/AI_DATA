@@ -143,6 +143,7 @@ def clean(df: pd.DataFrame) -> pd.DataFrame:
     df[["ride", "alight"]] = df[["ride", "alight"]].fillna(0).clip(lower=0)
     # 같은 역·날짜·시간대가 여러 파일에 있으면 합산 (환승역 호선별 행은 line으로 구분됨)
     df = df.groupby(["date", "line", "station", "hour"], as_index=False)[["ride", "alight"]].sum()
+    df[["ride", "alight"]] = df[["ride", "alight"]].astype(float)  # 아래에서 중앙값(소수)으로 바꿀 수 있게
 
     # 이상치: 역·시간대별로 중앙값의 10배를 넘는 값은 중앙값으로 대체
     for c in ("ride", "alight"):
